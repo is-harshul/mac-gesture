@@ -305,6 +305,8 @@ mac-gesture/
 ├── Sources/EdgeController.swift     # Edge sliders and corner taps: event taps, pointer hold
 ├── Sources/SystemLevels.swift       # Volume (Core Audio) and brightness (DisplayServices)
 ├── Sources/LevelHUD.swift           # On-screen level indicator
+├── Sources/CornerFeedback.swift     # Ripple and action chip in the tapped screen corner
+├── Sources/EdgeMap.swift            # Floating map of edges, corners and taps
 ├── Sources/DeviceWatcher.swift      # Restarts touch detection when trackpads come and go
 ├── Sources/Haptics.swift            # Haptic output
 ├── Tests/main.swift                 # Pure-logic tests
@@ -348,7 +350,8 @@ Both are off until you turn them on in the popover.
   - The pointer stays where it was and is hidden while you slide.
   - Scrolling, pinching and every other macOS gesture are untouched: the app never sees scroll events, and a second finger cancels a slide. A one-finger pointer move that starts inside a strip and travels straight up or down becomes a slide.
   - Brightness works on built-in and Apple displays; volume needs an output device with adjustable volume. A small indicator shows the level.
-- **Corners**: double-tap one finger in a corner (the outer 14% of both axes) to run any action. With tap to click on, a single tap in a corner that has an action does not click.
+- **Corners**: double-tap one finger in a corner (the outer 14% of both axes) to run any action, including Mission Control, App Windows, Show Desktop, Toggle Full Screen, Play / Pause, Mute and Lock Screen. The matching screen corner answers: the first tap sends out a ripple, the second shows a chip naming the action (turn it off with **Corner animation**). With tap to click on, a single tap in a corner that has an action does not click.
+- **Edge map**: the Edge map tile, or the Show Edge Map action, shows what every edge, corner and tap does right now. It hides after a few seconds or at the next click.
 
 An input event tap for clicks and key presses exists only while one of these is on; a second tap that holds the pointer exists only during a slide. Both switch themselves off if the app stops responding or Accessibility is removed.
 
@@ -358,7 +361,7 @@ An input event tap for clicks and key presses exists only while one of these is 
 
 Ideas:
 
-- **More actions** — screenshot, do not disturb, volume mute, lock screen
+- **More actions** — do not disturb, window tiling
 - **Double-tap** — two quick taps for a different action
 - **Per-gesture duration/movement** — separate thresholds for 3/4/5-finger taps
 
