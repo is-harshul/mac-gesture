@@ -106,6 +106,16 @@ final class VolumeControl: LevelControl {
         lock.unlock()
         return defaultOutputDevice() != id
     }
+
+    /// The default output device's name, for the popover.
+    func deviceName() -> String? {
+        guard let id = defaultOutputDevice() else { return nil }
+        var addr = address(kAudioObjectPropertyName, scope: kAudioObjectPropertyScopeGlobal)
+        var name: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr, let name else { return nil }
+        return name.takeRetainedValue() as String
+    }
 }
 
 // MARK: - Brightness (private DisplayServices, as Kinara and MonitorControl use it)
@@ -176,6 +186,19 @@ final class BrightnessControl: LevelControl {
         lock.unlock()
         guard let id else { return true }
         return CGDisplayIsActive(id) == 0
+    }
+
+    /// The display chosen by the last begin(), for the popover.
+    func displayName() -> String? {
+        lock.lock()
+        let id = display
+        lock.unlock()
+        guard let id else { return nil }
+        if CGDisplayIsBuiltin(id) != 0 { return "Built-in display" }
+        let screen = NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+        }
+        return screen?.localizedName ?? "Display"
     }
 }
 
