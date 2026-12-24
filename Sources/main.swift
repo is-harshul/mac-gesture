@@ -215,6 +215,8 @@ func simulateMiddleClick() {
                             mouseCursorPosition: cgPoint, mouseButton: .center) else { return }
     down.setIntegerValueField(.mouseEventButtonNumber, value: 2)
     up.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+    down.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+    up.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
     down.post(tap: .cghidEventTap)
     usleep(15_000)
     up.post(tap: .cghidEventTap)
@@ -228,6 +230,8 @@ func simulateRightClick() {
                               mouseCursorPosition: cgPoint, mouseButton: .right),
           let up = CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp,
                             mouseCursorPosition: cgPoint, mouseButton: .right) else { return }
+    down.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+    up.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
     down.post(tap: .cghidEventTap)
     usleep(15_000)
     up.post(tap: .cghidEventTap)
@@ -436,13 +440,22 @@ func handleTouchFrame(contacts: [TouchContact]?, timestamp: Double) {
         if let why = out.cancelled { print("⚠️ Gesture cancelled: \(why)") }
     }
 
+    let edges = EdgeController.shared
+    if edges.isActive {
+        let fingers = out.cancelled == nil ? out.fingers : nil
+        edges.handle(fingers: fingers, timestamp: timestamp)
+        // A cancelled lift still ends the touch, so the next one starts fresh.
+        if fingers == nil, contacts?.isEmpty == true { edges.handle(fingers: [], timestamp: timestamp) }
+    }
+
     guard let verdict = out.verdict else { return }
     switch verdict {
     case .tap(let fingers):
         let action = gestureConfig(for: fingers)?.action ?? .none
         if debugMode { print("✅ \(fingers)-FINGER TAP! → \(action.displayName)") }
         gestureDidFire(fingers: fingers)
-        executeGestureAction(action: action, fingerCount: fingers)
+        // Frames can be drained inside an event tap callback; actions post events and pause.
+        DispatchQueue.main.async { executeGestureAction(action: action, fingerCount: fingers) }
     case .rejected(let fingers, let reason, let duration, let travel):
         if debugMode {
             print("❌ Rejected \(fingers)F: \(String(format: "%.0f", duration * 1000))ms, moved \(String(format: "%.4f", travel)) — \(reason.rawValue)")
@@ -492,6 +505,7 @@ private var restartGeneration = 0
 func restartMonitoring() {
     pipeline.cancel()
     frameInbox.clear()
+    EdgeController.shared.reset()
     HapticOutput.forgetActuators()
     lastTouchedDevice = nil
     stopMultitouchMonitoring()
@@ -576,6 +590,22 @@ func openAccessibilitySettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
 }
 
+/// A rebuilt or updated app keeps its old Accessibility entry, which then looks
+/// switched on but no longer applies. Clears this app's own entry (no other app's)
+/// so macOS asks again for the current build, then opens the settings pane.
+func requestAccessibilityFresh() {
+    guard !isAccessibilityGranted() else { return }
+    if let bundleID = Bundle.main.bundleIdentifier {
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        reset.arguments = ["reset", "Accessibility", bundleID]
+        try? reset.run()
+        reset.waitUntilExit()
+    }
+    _ = checkAccessibilityWithPrompt()
+    openAccessibilitySettings()
+}
+
 // ============================================================================
 // MARK: - External Links
 // ============================================================================
@@ -593,6 +623,12 @@ func setupLoginItem() {
         
         switch status {
         case .notRegistered:
+            // Open at login is on by default once; after that, turning it off sticks.
+            guard !defaults.bool(forKey: "loginItemDefaultApplied") else {
+                print("ℹ️  Login item off (user choice)")
+                return
+            }
+            defaults.set(true, forKey: "loginItemDefaultApplied")
             do {
                 try service.register()
                 print("✅ Login item registered successfully")
@@ -600,6 +636,7 @@ func setupLoginItem() {
                 print("⚠️  Failed to register login item: \(error.localizedDescription)")
             }
         case .enabled:
+            defaults.set(true, forKey: "loginItemDefaultApplied")
             print("✅ Login item already enabled")
         case .requiresApproval:
             print("⚠️  Login item requires user approval in System Settings")
@@ -1098,7 +1135,7 @@ class GesturePopoverVC: NSViewController {
     }
 
     @objc func openAccessSettings() {
-        openAccessibilitySettings()
+        requestAccessibilityFresh()
     }
 
     @objc func openBuyMeACoffee() {
@@ -1172,31 +1209,43 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var popoverVC: GesturePopoverVC!
     var accessibilityTimer: Timer?
     var keyMonitor: Any?
+    var accessibilityWasGranted = false
+
+    /// Typing cooldown: global monitors run on the main thread. Skip the app's own synthetic keys.
+    /// A global key monitor created before Accessibility was granted never receives
+    /// events, so this is called again when access arrives.
+    func installKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == kSyntheticEventMarker { return }
+            pipeline.keyDown(at: event.timestamp)
+            EdgeController.shared.keyDown(at: event.timestamp)
+        }
+    }
+
+    func accessibilityCheck() {
+        let granted = isAccessibilityGranted()
+        if granted != accessibilityWasGranted {
+            accessibilityWasGranted = granted
+            print(granted ? "✅ Accessibility granted" : "⚠️ Accessibility removed")
+            if granted { installKeyMonitor() }
+            if popover.isShown { popoverVC.rebuildUI() }
+        }
+        if registeredDevices.isEmpty {
+            if debugMode { print("🔁 No trackpad running, retrying") }
+            restartMonitoring()
+        }
+        EdgeController.shared.settingsChanged()
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         print("========================================")
-        print("  MacGesture v3.1")
+        print("  MacGesture v\(version)")
         print("========================================")
 
         loadPreferences()
-        
-        // Enable login item by default (macOS 13.0+)
         setupLoginItem()
-
-        // Check accessibility (with prompt on first launch)
-        let granted = checkAccessibilityWithPrompt()
-        print(granted ? "✅ Accessibility: GRANTED" : "⚠️  Accessibility: NOT YET GRANTED")
-        if !granted {
-            let a = NSAlert()
-            a.messageText = "Accessibility Permission Required"
-            a.informativeText = "MacGesture needs Accessibility permission to detect trackpad gestures and simulate actions.\n\nAfter every rebuild, you may need to toggle the permission OFF and ON again in System Settings.\n\nSystem Settings → Privacy & Security → Accessibility"
-            a.alertStyle = .warning
-            a.addButton(withTitle: "Open System Settings")
-            a.addButton(withTitle: "Continue")
-            if a.runModal() == .alertFirstButtonReturn {
-                openAccessibilitySettings()
-            }
-        }
 
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -1204,23 +1253,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             print("💤 Woke from sleep, restarting touch detection")
             restartMonitoring()
         }
-
-        setupStatusBar()
-        if startMultitouchMonitoring() == 0 { print("❌ No multitouch devices found") }
-
-        // Typing cooldown: global monitors run on the main thread. Skip the app's own synthetic keys.
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == kSyntheticEventMarker { return }
-            pipeline.keyDown(at: event.timestamp)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { _ in
+            EdgeController.shared.reset()
         }
 
-        // Periodic accessibility re-check (every 5s) — auto-restart monitoring when granted
-        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
-            let nowGranted = isAccessibilityGranted()
-            if nowGranted && registeredDevices.isEmpty {
-                print("✅ Accessibility just granted — starting touch monitoring")
-                startMultitouchMonitoring()
+        // The menu bar icon and touch detection come up first: reading the trackpad
+        // needs no permission, and nothing here may wait on a dialog.
+        setupStatusBar()
+        if startMultitouchMonitoring() == 0 {
+            print("❌ No multitouch devices found, retrying")
+            restartMonitoring()
+        }
+        DeviceWatcher.shared.start()
+
+        // Shows the system's own prompt once if access is missing; never blocks.
+        let granted = checkAccessibilityWithPrompt()
+        accessibilityWasGranted = granted
+        print(granted ? "✅ Accessibility: GRANTED" : "⚠️  Accessibility: NOT YET GRANTED (actions and edge controls wait for it)")
+        installKeyMonitor()
+        EdgeController.shared.settingsChanged()
+        if !granted {
+            // Point at the status and the button that fixes it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, !isAccessibilityGranted(), !self.popover.isShown else { return }
+                self.togglePopover()
             }
+        }
+
+        // Periodic re-check (every 5s): picks up a newly granted or revoked permission.
+        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            self?.accessibilityCheck()
         }
 
         print("")
@@ -1300,6 +1364,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleEnabled(_ sender: NSButton) {
         isEnabled = (sender.state == .on)
         pipeline.cancel()
+        EdgeController.shared.settingsChanged()
         updateIcon()
         savePreferences()
     }
