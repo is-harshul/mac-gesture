@@ -71,6 +71,17 @@ enum TapAction: String, CaseIterable {
     case missionControl   = "mission_control"
     case launchpad        = "launchpad"
     case spotlight        = "spotlight"
+    case appWindows       = "app_windows"
+    case showDesktop      = "show_desktop"
+    case toggleFullScreen = "toggle_full_screen"
+    case minimizeWindow   = "minimize_window"
+    case playPause        = "play_pause"
+    case nextTrack        = "next_track"
+    case previousTrack    = "previous_track"
+    case muteToggle       = "mute"
+    case lockScreen       = "lock_screen"
+    case screenshotTools  = "screenshot_tools"
+    case showEdgeMap      = "show_edge_map"
     case customShortcut   = "custom_shortcut"
 
     var displayName: String {
@@ -88,7 +99,69 @@ enum TapAction: String, CaseIterable {
         case .missionControl: return "Mission Control"
         case .launchpad:      return "Launchpad / Apps"
         case .spotlight:      return "Spotlight  (⌘Space)"
+        case .appWindows:     return "App Windows  (⌃↓)"
+        case .showDesktop:    return "Show Desktop"
+        case .toggleFullScreen: return "Toggle Full Screen  (⌃⌘F)"
+        case .minimizeWindow: return "Minimize Window  (⌘M)"
+        case .playPause:      return "Play / Pause"
+        case .nextTrack:      return "Next Track"
+        case .previousTrack:  return "Previous Track"
+        case .muteToggle:     return "Mute / Unmute"
+        case .lockScreen:     return "Lock Screen  (⌃⌘Q)"
+        case .screenshotTools: return "Screenshot  (⇧⌘5)"
+        case .showEdgeMap:    return "Show Edge Map"
         case .customShortcut: return "Custom Shortcut"
+        }
+    }
+
+    /// Short name for the edge map and the corner animation, without the shortcut.
+    var shortName: String {
+        switch self {
+        case .closeTab: return "Close Tab"
+        case .newTab: return "New Tab"
+        case .reopenTab: return "Reopen Tab"
+        case .refreshPage: return "Refresh"
+        case .copySelection: return "Copy"
+        case .pasteClipboard: return "Paste"
+        case .undo: return "Undo"
+        case .spotlight: return "Spotlight"
+        case .appWindows: return "App Windows"
+        case .toggleFullScreen: return "Full Screen"
+        case .minimizeWindow: return "Minimize"
+        case .lockScreen: return "Lock Screen"
+        case .screenshotTools: return "Screenshot"
+        case .launchpad: return "Apps"
+        default: return displayName
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .none: return "circle.slash"
+        case .middleClick: return "computermouse"
+        case .rightClick: return "contextualmenu.and.cursorarrow"
+        case .closeTab: return "xmark.square"
+        case .newTab: return "plus.square.on.square"
+        case .reopenTab: return "arrow.uturn.backward.square"
+        case .refreshPage: return "arrow.clockwise"
+        case .copySelection: return "doc.on.doc"
+        case .pasteClipboard: return "doc.on.clipboard"
+        case .undo: return "arrow.uturn.backward"
+        case .missionControl: return "rectangle.3.group"
+        case .launchpad: return "square.grid.3x3"
+        case .spotlight: return "magnifyingglass"
+        case .appWindows: return "rectangle.stack"
+        case .showDesktop: return "menubar.dock.rectangle"
+        case .toggleFullScreen: return "arrow.up.left.and.arrow.down.right"
+        case .minimizeWindow: return "minus.square"
+        case .playPause: return "playpause.fill"
+        case .nextTrack: return "forward.fill"
+        case .previousTrack: return "backward.fill"
+        case .muteToggle: return "speaker.slash.fill"
+        case .lockScreen: return "lock.fill"
+        case .screenshotTools: return "camera.viewfinder"
+        case .showEdgeMap: return "map"
+        case .customShortcut: return "command"
         }
     }
 
@@ -98,7 +171,9 @@ enum TapAction: String, CaseIterable {
         case .middleClick, .rightClick: return "Mouse"
         case .closeTab, .newTab, .reopenTab, .refreshPage: return "Browser"
         case .copySelection, .pasteClipboard, .undo: return "Edit"
-        case .missionControl, .launchpad, .spotlight: return "System"
+        case .missionControl, .launchpad, .spotlight, .lockScreen, .screenshotTools, .showEdgeMap: return "System"
+        case .appWindows, .showDesktop, .toggleFullScreen, .minimizeWindow: return "Window"
+        case .playPause, .nextTrack, .previousTrack, .muteToggle: return "Media"
         case .customShortcut: return "Custom"
         }
     }
@@ -121,6 +196,17 @@ enum TapAction: String, CaseIterable {
         case .missionControl:   openMissionControl()
         case .launchpad:        openLaunchpad()
         case .spotlight:        simulateKeyCombo(key: kVK_Space, flags: .maskCommand)
+        case .appWindows:       simulateKeyCombo(key: kVK_DownArrow, flags: [.maskControl, .maskSecondaryFn])
+        case .showDesktop:      simulateKeyCombo(key: kVK_F11, flags: .maskSecondaryFn)
+        case .toggleFullScreen: simulateKeyCombo(key: kVK_ANSI_F, flags: [.maskCommand, .maskControl])
+        case .minimizeWindow:   simulateKeyCombo(key: kVK_ANSI_M, flags: .maskCommand)
+        case .playPause:        postMediaKey(16)
+        case .nextTrack:        postMediaKey(17)
+        case .previousTrack:    postMediaKey(18)
+        case .muteToggle:       postMediaKey(7)
+        case .lockScreen:       simulateKeyCombo(key: kVK_ANSI_Q, flags: [.maskCommand, .maskControl])
+        case .screenshotTools:  simulateKeyCombo(key: kVK_ANSI_5, flags: [.maskCommand, .maskShift])
+        case .showEdgeMap:      EdgeMapHUD.shared.toggle()
         case .customShortcut:   break // handled separately with finger count context
         }
     }
@@ -250,6 +336,22 @@ func simulateKeyCombo(key: Int, flags: CGEventFlags) {
     usleep(15_000)
     keyUp.post(tap: .cghidEventTap)
     if debugMode { print("⌨️ Key combo executed") }
+}
+
+/// A media key (IOKit NX_KEYTYPE: 7 mute, 16 play, 17 next, 18 previous), as the
+/// keyboard sends it, so macOS routes it and shows its own indicator.
+func postMediaKey(_ code: Int) {
+    var events: [CGEvent] = []
+    for state in [0xA, 0xB] {
+        guard let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                             modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)), timestamp: 0,
+                                             windowNumber: 0, context: nil, subtype: 8,
+                                             data1: (code << 16) | (state << 8), data2: -1)?.cgEvent else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+        events.append(event)
+    }
+    // Both made before either is posted: a key is never left held down.
+    for event in events { event.post(tap: .cghidEventTap) }
 }
 
 func openMissionControl() {
@@ -401,9 +503,13 @@ func savePreferences() {
 let frameInbox = FrameInbox()
 
 // Runs on the multitouch thread: parse only, then hand off to the main thread.
-let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, timestamp, _ in
+// Frames are stamped with the uptime they arrived at, as Kinara does: the device's own
+// timestamp runs on a different clock (it counts sleep), so comparing it with key
+// presses or the current uptime silently disabled the typing cooldown and the stale check.
+let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, _, _ in
+    let receivedAt = ProcessInfo.processInfo.systemUptime
     let contacts = parseContacts(UnsafeRawPointer(touchData), count: Int(numTouches))
-    if frameInbox.enqueue(TouchFrame(contacts: contacts, timestamp: timestamp, device: device)) {
+    if frameInbox.enqueue(TouchFrame(contacts: contacts, timestamp: receivedAt, device: device)) {
         DispatchQueue.main.async { drainTouchFrames() }
     }
 }
@@ -704,9 +810,12 @@ func setLoginItem(_ enabled: Bool) {
 // MARK: - AppDelegate
 // ============================================================================
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var statusItem: NSStatusItem!
     var popover = NSPopover()
+    /// Closes the popover on a click in another app. .transient alone misses these
+    /// while an accessory app isn't frontmost, which macOS 14+ often refuses to make it.
+    var outsideClickMonitor: Any?
     var popoverHost: NSHostingController<PopoverView>!
     var accessibilityTimer: Timer?
     var keyMonitor: Any?
@@ -812,10 +921,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = popoverHost
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         // macOS 12 has no automatic sizing: follow the content when sections open or close.
         PopoverModel.shared.onResize = { [weak self] in
             guard let self, #unavailable(macOS 13.0) else { return }
             self.popover.contentSize = self.popoverHost.view.fittingSize
+        }
+        // While a section unfolds the content steps its own height every frame;
+        // the popover's animation would chase each step and lag behind.
+        PopoverModel.shared.onRevealing = { [weak self] revealing in
+            self?.popover.animates = !revealing
         }
 
         if let button = statusItem.button {
@@ -860,8 +975,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // which allows .transient behavior to dismiss on outside click.
                 NSApp.activate(ignoringOtherApps: true)
                 popover.contentViewController?.view.window?.makeKey()
+                watchOutsideClicks()
             }
         }
+    }
+
+    private func watchOutsideClicks() {
+        guard outsideClickMonitor == nil else { return }
+        // Global monitors only see events bound for other apps, so clicks inside
+        // the popover, and on the menu bar icon that toggles it, never land here.
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            guard let self, self.popover.isShown else { return }
+            self.popover.performClose(nil)
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
     }
 }
 

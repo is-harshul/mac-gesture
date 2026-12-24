@@ -10,9 +10,15 @@ final class PopoverModel: ObservableObject {
     enum Section: String { case taps, edges, corners, settings }
 
     @Published var expanded: Section? {
-        didSet { defaults.set(expanded?.rawValue, forKey: "popoverSection"); resized() }
+        didSet {
+            defaults.set(expanded?.rawValue, forKey: "popoverSection")
+            for (section, reveal) in sectionReveals { reveal.set(expanded == section) }
+        }
     }
-    @Published var showsMore = false { didSet { resized() } }
+    @Published var showsMore = false { didSet { moreReveal.set(showsMore) } }
+    /// Each folding area unfolds frame by frame, and the popover grows with it.
+    let moreReveal = RevealDriver(open: false)
+    let sectionReveals: [Section: RevealDriver]
     @Published var tapFingers = 3 { didSet { stopRecording() } }
     @Published var recording = false
     @Published var brightness: Double?
@@ -22,15 +28,30 @@ final class PopoverModel: ObservableObject {
     @Published var pausedUntil: Date?
     @Published var hasAccess = isAccessibilityGranted()
 
-    /// Called when content height may change, so the popover can follow on macOS 12.
+    /// Called on every frame of a fold or unfold, so the popover can follow on macOS 12.
     var onResize: (() -> Void)?
+    /// true while something unfolds: the popover then follows each frame without its own animation.
+    var onRevealing: ((Bool) -> Void)?
+    private var revealing = 0
     private var recorder: Any?
     private var pauseTimer: Timer?
     private var levelTimer: Timer?
     private var adjusting = false
 
     private init() {
-        expanded = defaults.string(forKey: "popoverSection").flatMap(Section.init(rawValue:))
+        let saved = defaults.string(forKey: "popoverSection").flatMap(Section.init(rawValue:))
+        expanded = saved
+        sectionReveals = Dictionary(uniqueKeysWithValues: [Section.taps, .edges, .corners, .settings].map {
+            ($0, RevealDriver(open: $0 == saved))
+        })
+        for reveal in [moreReveal] + Array(sectionReveals.values) {
+            reveal.onFrame = { [weak self] in self?.resized() }
+            reveal.onRunning = { [weak self] running in
+                guard let self else { return }
+                self.revealing += running ? 1 : -1
+                self.onRevealing?(self.revealing > 0)
+            }
+        }
     }
 
     private func resized() { DispatchQueue.main.async { self.onResize?() } }
@@ -38,7 +59,17 @@ final class PopoverModel: ObservableObject {
     private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
 
     func toggle(_ section: Section) {
-        withAnimation(.easeInOut(duration: 0.2)) { expanded = expanded == section ? nil : section }
+        expanded = expanded == section ? nil : section
+    }
+
+    func showEdgeMap() {
+        app?.popover.performClose(nil)
+        EdgeMapHUD.shared.show()
+    }
+
+    var cornerAnimation: Bool {
+        get { CornerFeedback.shared.enabled }
+        set { CornerFeedback.shared.enabled = newValue; changed() }
     }
 
     // MARK: Lifecycle
@@ -57,6 +88,7 @@ final class PopoverModel: ObservableObject {
         levelTimer = nil
         stopRecording()
         showsMore = false
+        moreReveal.set(false, animated: false)
     }
 
     func refresh() {
@@ -312,9 +344,9 @@ struct PopoverView: View {
                 Accordion(title: "Corners", icon: "square.dashed", summary: model.cornersSummary, section: .corners) { cornersContent }
                 Accordion(title: "Settings", icon: "gearshape", summary: model.settingsSummary, section: .settings) { settingsContent }
             }
+            VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Tile(title: "Test tap", icon: "play.circle") { model.testTap() }
-                    .disabled(!model.gesture(model.tapFingers).isEnabled)
+                Tile(title: "Edge map", icon: "map") { model.showEdgeMap() }
                 if model.enabled {
                     Tile(title: "Pause 15 min", icon: "pause.circle") { model.pause(minutes: 15) }
                 } else {
@@ -322,7 +354,12 @@ struct PopoverView: View {
                 }
                 Tile(title: "Restart", icon: "arrow.clockwise") { model.restartDetection() }
             }
-            if model.showsMore { moreOptions.transition(.opacity.combined(with: .move(edge: .top))) }
+            // Always in place, folded to nothing when closed, so the popover
+            // grows and shrinks with it instead of jumping.
+            Reveal(driver: model.moreReveal) { moreOptions.padding(.top, 14) }
+                .disabled(!model.showsMore)
+                .accessibilityHidden(!model.showsMore)
+            }
         }
         .padding(16)
         .frame(width: 320)
@@ -343,7 +380,7 @@ struct PopoverView: View {
             }
             Spacer()
             Button {
-                withAnimation(.easeInOut(duration: 0.25)) { model.showsMore.toggle() }
+                model.showsMore.toggle()
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 30, height: 22)
@@ -386,7 +423,7 @@ struct PopoverView: View {
                 Picker("Action", selection: Binding(get: { model.gesture(model.tapFingers) },
                                                     set: { model.setGesture(model.tapFingers, $0) })) {
                     Text(TapAction.none.displayName).tag(TapAction.none)
-                    ForEach(["Mouse", "Browser", "Edit", "System", "Custom"], id: \.self) { category in
+                    ForEach(["Mouse", "Browser", "Edit", "Window", "Media", "System", "Custom"], id: \.self) { category in
                         Divider()
                         ForEach(TapAction.allCases.filter { $0.category == category }, id: \.self) { action in
                             Text(action.displayName).tag(action)
@@ -401,6 +438,10 @@ struct PopoverView: View {
                     }
                     .font(.system(size: 11, design: .monospaced))
                 }
+            }
+            SettingRow(label: "Try it") {
+                Button("Run \(model.tapFingers)-finger action") { model.testTap() }
+                    .disabled(!model.gesture(model.tapFingers).isEnabled)
             }
         }
     }
@@ -430,11 +471,16 @@ struct PopoverView: View {
                     SettingRow(label: corner.title) {
                         Picker("", selection: Binding(get: { model.corner(corner) }, set: { model.setCorner(corner, $0) })) {
                             Text(TapAction.none.displayName).tag(TapAction.none)
-                            Divider()
-                            ForEach(selectableActions, id: \.self) { Text($0.displayName).tag($0) }
+                            ForEach(["Window", "Media", "System", "Browser", "Edit", "Mouse"], id: \.self) { category in
+                                Divider()
+                                ForEach(selectableActions.filter { $0.category == category }, id: \.self) { action in
+                                    Label(action.displayName, systemImage: action.symbolName).tag(action)
+                                }
+                            }
                         }.labelsHidden()
                     }
                 }
+                ToggleRow("Corner animation", Binding(get: { model.cornerAnimation }, set: { model.cornerAnimation = $0 }))
             }.disabled(!model.cornersEnabled).opacity(model.cornersEnabled ? 1 : 0.45)
             Note("With tap to click on, a single tap in a corner that has an action will not click.")
         }
@@ -541,6 +587,7 @@ private struct Accordion<Content: View>: View {
     @State private var hovering = false
 
     private var open: Bool { model.expanded == section }
+    private var reveal: RevealDriver { model.sectionReveals[section]! }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -552,9 +599,7 @@ private struct Accordion<Content: View>: View {
                     if !open {
                         Text(summary).font(.system(size: 11)).foregroundColor(.secondary).lineLimit(1)
                     }
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.secondary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Chevron(driver: reveal)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -563,12 +608,13 @@ private struct Accordion<Content: View>: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            if open {
+            Reveal(driver: reveal) {
                 content()
                     .font(.system(size: 12))
                     .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 10)
-                    .transition(.opacity)
             }
+            .disabled(!open)
+            .accessibilityHidden(!open)
         }
     }
 }
@@ -578,8 +624,8 @@ private struct SettingRow<Control: View>: View {
     @ViewBuilder let control: () -> Control
     var body: some View {
         HStack {
-            Text(label).foregroundColor(.secondary)
-            Spacer()
+            Text(label).foregroundColor(.secondary).lineLimit(1).fixedSize()
+            Spacer(minLength: 8)
             control().controlSize(.small).fixedSize()
         }
     }
@@ -632,5 +678,99 @@ private struct Tile: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Reveal
+
+/// Folds and unfolds an area one display frame at a time. SwiftUI transitions
+/// change the content at once and leave the popover to jump to its new size;
+/// stepping the height instead lets the popover grow with the content.
+final class RevealDriver: ObservableObject {
+    @Published private(set) var progress: Double
+    var onFrame: (() -> Void)?
+    var onRunning: ((Bool) -> Void)?
+    private var timer: Timer?
+    private var from = 0.0
+    private var target: Double
+    private var start = 0.0
+    private var duration = 0.3
+
+    init(open: Bool) {
+        progress = open ? 1 : 0
+        target = open ? 1 : 0
+    }
+
+    func set(_ open: Bool, animated: Bool = true) {
+        let goal = open ? 1.0 : 0.0
+        guard goal != target || (timer == nil && progress != goal) else { return }
+        target = goal
+        if !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            stop()
+            progress = goal
+            onFrame?()
+            return
+        }
+        from = progress
+        start = ProcessInfo.processInfo.systemUptime
+        // Opening takes a little longer than closing, and a reversal mid-way
+        // only covers the distance left.
+        duration = (open ? 0.34 : 0.26) * max(0.35, abs(goal - from))
+        guard timer == nil else { return }
+        onRunning?(true)
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        tick()
+    }
+
+    private func tick() {
+        let t = min(1, (ProcessInfo.processInfo.systemUptime - start) / duration)
+        // Ease out: quick to respond, soft to settle.
+        let eased = 1 - pow(1 - t, 3)
+        progress = from + (target - from) * eased
+        onFrame?()
+        if t >= 1 { stop() }
+    }
+
+    private func stop() {
+        guard let timer else { return }
+        timer.invalidate()
+        self.timer = nil
+        // After this frame's layout, so the last size change is not animated either.
+        DispatchQueue.main.async { self.onRunning?(false) }
+    }
+}
+
+/// Content at its natural height times the driver's progress, clipped from the bottom.
+private struct Reveal<Content: View>: View {
+    @ObservedObject var driver: RevealDriver
+    @ViewBuilder let content: () -> Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        content()
+            .fixedSize(horizontal: false, vertical: true)
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: RevealHeightKey.self, value: geo.size.height)
+            })
+            .onPreferenceChange(RevealHeightKey.self) { height = $0 }
+            .opacity(min(1, driver.progress * 1.6))
+            .frame(height: height * driver.progress, alignment: .top)
+            .clipped()
+    }
+}
+
+private struct RevealHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct Chevron: View {
+    @ObservedObject var driver: RevealDriver
+    var body: some View {
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            .foregroundColor(.secondary)
+            .rotationEffect(.degrees(90 * driver.progress))
     }
 }

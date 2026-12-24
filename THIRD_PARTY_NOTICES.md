@@ -4,7 +4,7 @@
 
 https://github.com/0x1p0/kinara
 
-Adapted in `Sources/TouchCore.swift`, `Sources/EdgeCore.swift`, `Sources/EdgeController.swift`, `Sources/SystemLevels.swift` and `Sources/Haptics.swift`.
+Adapted in `Sources/TouchCore.swift`, `Sources/EdgeCore.swift`, `Sources/EdgeController.swift`, `Sources/SystemLevels.swift` and `Sources/Haptics.swift`. The media key posting in `Sources/main.swift` and the layout of `Sources/EdgeMap.swift` follow Kinara's.
 
 MIT License
 

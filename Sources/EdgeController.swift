@@ -384,13 +384,23 @@ final class EdgeController {
     // MARK: Corner taps
 
     private func handleTaps(_ contacts: [TouchContact], at timestamp: Double) {
-        guard let event = taps.process(contacts: contacts, timestamp: timestamp, configuration: tapConfiguration),
-              let corner = Corner(rawValue: event.region.rawValue),
-              let action = action(for: corner) else { return }
+        let pendingBefore = taps.pendingTap?.end
+        guard let event = taps.process(contacts: contacts, timestamp: timestamp, configuration: tapConfiguration) else {
+            // A first tap just landed in a corner: answer it where it happened.
+            if let pending = taps.pendingTap, pending.end != pendingBefore,
+               let corner = Corner(rawValue: pending.region.rawValue), action(for: corner) != nil {
+                DispatchQueue.main.async { CornerFeedback.shared.ping(corner) }
+            }
+            return
+        }
+        guard let corner = Corner(rawValue: event.region.rawValue), let action = action(for: corner) else { return }
         HapticOutput.play(hapticStyle)
         if debugMode { print("◰ Corner double-tap: \(corner.rawValue) → \(action.displayName)") }
         // Never inside the input tap: actions post events and pause between them.
-        DispatchQueue.main.async { action.execute() }
+        DispatchQueue.main.async {
+            CornerFeedback.shared.fire(corner, action: action)
+            action.execute()
+        }
     }
 
     // MARK: Event taps
