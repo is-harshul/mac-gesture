@@ -4,6 +4,8 @@
 
 https://github.com/0x1p0/kinara
 
+Adapted in `Sources/TouchCore.swift`, `Sources/EdgeCore.swift`, `Sources/EdgeController.swift`, `Sources/SystemLevels.swift` and `Sources/Haptics.swift`.
+
 MIT License
 
 Copyright (c) 2026 0x1p0

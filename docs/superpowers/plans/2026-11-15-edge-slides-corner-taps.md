@@ -493,7 +493,7 @@ Expected: all tests pass; `✅ Build successful!`.
 - [ ] **Step 5: Check the inactive path costs nothing**
 
 Run: `grep -n "tapCreate\|scrollWheel\|NSCursor.hide\|NSCursor.unhide" Sources/*.swift`
-Expected: exactly two `tapCreate` hits, both in `Sources/EdgeController.swift` (main tap reached only from `settingsChanged()` when a feature is on; pointer-hold tap reached only from slide acceptance); no `scrollWheel` hit; exactly one `NSCursor.hide` and one `NSCursor.unhide`.
+Expected: exactly three `tapCreate` hits, all in `Sources/EdgeController.swift` (the access probe, which is created and thrown away at once; the main tap, reached only from `settingsChanged()` when a feature is on; the pointer-hold tap, reached only from slide acceptance); no `scrollWheel` hit; exactly one `NSCursor.hide` and one `NSCursor.unhide`.
 
 - [ ] **Step 6: Smoke-launch**
 
@@ -618,6 +618,12 @@ These cannot be automated. Report them as outstanding, not as passed. Run from a
 16. The popover fits on the built-in screen on each of its three pages.
 
 ---
+
+## As built
+
+- Task 7 shipped as a SwiftUI popover (`Sources/PopoverView.swift`) instead of three AppKit pages, at the maintainer's request: header with status and on/off switch, brightness and volume sliders, accordion sections (Taps, Edge Sliders, Corners, Settings), quick tiles (Test tap, Pause 15 min, Restart) and a ⋯ menu.
+- Kinara's `GestureFeel` (precision and acceleration, both on) and the soft precision cue were ported so slides feel like Kinara's.
+- Start-up and permission fixes made along the way: no blocking alert at launch, key monitor reinstalled once access is granted, Grant resets a stale TCC entry, open-at-login off now sticks, trackpads connected after launch are picked up (`Sources/DeviceWatcher.swift`), and local builds are signed with an Apple Development identity when one exists.
 
 ## Out of scope
 

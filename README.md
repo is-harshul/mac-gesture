@@ -101,11 +101,13 @@ On first launch, grant Accessibility access:
 
 **System Settings → Privacy & Security → Accessibility → toggle MacGesture ON**
 
+The app starts and reads the trackpad without it; actions, edge sliders and corner taps wait until access is granted and start on their own within a few seconds. If the switch is on but the popover still says "Needs Accessibility" (common after an update), click **Allow Accessibility access…**: it clears MacGesture's stale entry and asks again.
+
 > Mac Gesture uses `CGEvent` to simulate mouse/keyboard events. It has zero network access and never collects any data.
 
 ### Open at Login
 
-**Enabled by default (macOS 13.0+)**. MacGesture automatically registers itself to launch at login on first run. You can toggle this in the menu bar settings.
+**Enabled by default (macOS 13.0+)**. MacGesture registers itself to launch at login on first run. Turning it off in Settings sticks across launches.
 
 For manual setup on older systems:
 
@@ -260,7 +262,8 @@ xattr -cr /Applications/MacGesture.app
 
 ### Taps aren't detected
 - Verify **Accessibility permission** is on
-- **After updates/rebuilds:** toggle Accessibility OFF → ON for MacGesture (binary hash changes, macOS revokes the old grant)
+- **After updates/rebuilds:** click **Allow Accessibility access…** in the popover (it resets MacGesture's stale entry). Local builds signed with an Apple Development certificate keep the permission across rebuilds; `build.sh` picks one up automatically (or set `MACGESTURE_SIGN_IDENTITY`)
+- A Magic Trackpad connected after launch is picked up automatically within a second
 - Run from Terminal, check for `✅ Device 0: started`
 - Use **Restart Touch Detection** from the menu
 
@@ -296,7 +299,13 @@ To publish a new version: bump version in `Info.plist`, push to `main`.
 mac-gesture/
 ├── .github/workflows/release.yml   # CI: auto-release on push
 ├── Sources/main.swift               # App: menu bar, actions, device management
-├── Sources/TouchCore.swift          # Pure touch logic (palm filter, tap recognizer, pipeline)
+├── Sources/PopoverView.swift        # SwiftUI menu bar popover
+├── Sources/TouchCore.swift          # Pure touch logic (palm filter, tap recognizer, pipeline, frame inbox)
+├── Sources/EdgeCore.swift           # Pure edge slider, corner tap, level and detent models
+├── Sources/EdgeController.swift     # Edge sliders and corner taps: event taps, pointer hold
+├── Sources/SystemLevels.swift       # Volume (Core Audio) and brightness (DisplayServices)
+├── Sources/LevelHUD.swift           # On-screen level indicator
+├── Sources/DeviceWatcher.swift      # Restarts touch detection when trackpads come and go
 ├── Sources/Haptics.swift            # Haptic output
 ├── Tests/main.swift                 # Pure-logic tests
 ├── test.sh                          # Build and run the tests
@@ -330,6 +339,21 @@ Touch detection restarts automatically after the Mac wakes from sleep, retrying 
 
 ---
 
+## Edge sliders and corner taps
+
+Both are off until you turn them on in the popover.
+
+- **Edge Sliders**: slide one finger up or down along the left or right edge of the trackpad, like a physical slider. By default the left edge controls brightness and the right edge volume; each edge can be Off, Brightness or Volume. The strips are the outer 20% of the trackpad.
+  - Haptic ticks: one when the slider catches, one every 5%, and a firmer one at 0% and 100%. Sliding inward from the edge gives finer control (with a soft tick as it engages); a quick flick covers more range.
+  - The pointer stays where it was and is hidden while you slide.
+  - Scrolling, pinching and every other macOS gesture are untouched: the app never sees scroll events, and a second finger cancels a slide. A one-finger pointer move that starts inside a strip and travels straight up or down becomes a slide.
+  - Brightness works on built-in and Apple displays; volume needs an output device with adjustable volume. A small indicator shows the level.
+- **Corners**: double-tap one finger in a corner (the outer 14% of both axes) to run any action. With tap to click on, a single tap in a corner that has an action does not click.
+
+An input event tap for clicks and key presses exists only while one of these is on; a second tap that holds the pointer exists only during a slide. Both switch themselves off if the app stops responding or Accessibility is removed.
+
+---
+
 ## Contributing
 
 Ideas:
@@ -337,13 +361,12 @@ Ideas:
 - **More actions** — screenshot, do not disturb, volume mute, lock screen
 - **Double-tap** — two quick taps for a different action
 - **Per-gesture duration/movement** — separate thresholds for 3/4/5-finger taps
-- **SwiftUI settings window**
 
 ---
 
 ## Acknowledgements
 
-The palm rejection approach draws on Kinara. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The palm rejection, edge sliders, corner taps, haptic detents and slider feel are adapted from Kinara. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
