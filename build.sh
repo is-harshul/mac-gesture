@@ -88,6 +88,7 @@ swiftc \
     -framework ApplicationServices \
     -framework Carbon \
     -framework ServiceManagement \
+    -framework CoreAudio \
     -o "${MACOS}/${APP_NAME}" \
     Sources/*.swift
 
