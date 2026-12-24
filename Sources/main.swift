@@ -372,14 +372,23 @@ func savePreferences() {
 // MARK: - Multitouch Callback
 // ============================================================================
 
+let frameInbox = FrameInbox()
+
 // Runs on the multitouch thread: parse only, then hand off to the main thread.
 let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, timestamp, _ in
     let contacts = parseContacts(UnsafeRawPointer(touchData), count: Int(numTouches))
-    DispatchQueue.main.async {
+    if frameInbox.enqueue(TouchFrame(contacts: contacts, timestamp: timestamp, device: device)) {
+        DispatchQueue.main.async { drainTouchFrames() }
+    }
+}
+
+/// Main thread. Applies every frame received so far; safe to call at any time.
+func drainTouchFrames() {
+    for frame in frameInbox.takeBatch() {
         // Frames queued before a restart can arrive after it; ignore stopped devices.
-        guard registeredDevices.contains(where: { $0 == device }) else { return }
+        guard let device = frame.device, registeredDevices.contains(where: { $0 == device }) else { continue }
         lastTouchedDevice = device
-        handleTouchFrame(contacts: contacts, timestamp: timestamp)
+        handleTouchFrame(contacts: frame.contacts, timestamp: frame.timestamp)
     }
 }
 
@@ -482,6 +491,7 @@ private var restartGeneration = 0
 
 func restartMonitoring() {
     pipeline.cancel()
+    frameInbox.clear()
     HapticOutput.forgetActuators()
     lastTouchedDevice = nil
     stopMultitouchMonitoring()
