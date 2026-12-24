@@ -506,6 +506,338 @@ func testPipelineOutputCarriesFingers() {
     expect(out.fingers.isEmpty, "malformed has no fingers")
 }
 
+// MARK: - Edge slide recognizer tests
+
+func t(_ id: Int32, _ x: Double, _ y: Double) -> TouchContact { TouchContact(id: id, x: x, y: y) }
+
+func slideConfig() -> GestureConfiguration {
+    var c = GestureConfiguration()
+    c.requiredFingers = 1
+    c.enabledRegions = [.left, .right]
+    return c
+}
+
+@discardableResult
+func slide(_ r: inout EdgeGestureRecognizer, _ c: GestureConfiguration, start: Double = 1, x: Double = 0.10,
+           twoFingers: Bool = false) -> GestureDecision {
+    var d = GestureDecision()
+    for i in 0...12 {
+        let y = 0.40 + 0.004 * Double(i)
+        let contacts = twoFingers ? [t(1, x, y), t(2, x + 0.05, y)] : [t(1, x, y)]
+        d = r.process(contacts: contacts, timestamp: start + Double(i) * 0.01, configuration: c)
+    }
+    return d
+}
+
+func testSlideAcceptsDeliberateOneFingerSwipe() {
+    var r = EdgeGestureRecognizer()
+    let d = slide(&r, slideConfig())
+    expect(d.phase == .accepted && d.region == .left && d.fingers == 1, "accepted on left with one finger: \(d.reason)")
+}
+
+func testSlideDeltaFollowsFinger() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    slide(&r, c)
+    let d = r.process(contacts: [t(1, 0.10, 0.450)], timestamp: 1.13, configuration: c)
+    expect(abs(d.delta - 0.002) < 1e-9, "delta \(d.delta)")
+}
+
+func testSlideRightEdge() {
+    var r = EdgeGestureRecognizer()
+    let d = slide(&r, slideConfig(), x: 0.90)
+    expect(d.phase == .accepted && d.region == .right, "accepted on right")
+}
+
+func testSlideCenterStartRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    _ = r.process(contacts: [t(1, 0.5, 0.4)], timestamp: 1, configuration: c)
+    for i in 1...15 { _ = r.process(contacts: [t(1, 0.1, 0.4 + Double(i) * 0.01)], timestamp: 1 + Double(i) * 0.01, configuration: c) }
+    expect(r.decision.phase == .rejected && r.decision.region == .none, "center-to-edge cannot activate")
+}
+
+func testSlideMicroContactRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    _ = r.process(contacts: [t(1, 0.1, 0.4)], timestamp: 1, configuration: c)
+    let early = r.process(contacts: [t(1, 0.1, 0.5)], timestamp: 1.02, configuration: c)
+    expect(early.phase == .gathering && early.delta == 0, "still gathering")
+    expect(r.process(contacts: [], timestamp: 1.03, configuration: c).phase == .rejected, "lift rejects")
+}
+
+func testSlideSecondFingerLocksOut() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    slide(&r, c)
+    _ = r.process(contacts: [t(1, 0.1, 0.45), t(2, 0.12, 0.45)], timestamp: 1.13, configuration: c)
+    expect(r.process(contacts: [t(1, 0.1, 0.46)], timestamp: 1.14, configuration: c).phase == .rejected, "locked out")
+}
+
+func testSlideTwoFingerStartNeverAccepts() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    var accepted = false
+    for i in 0...12 {
+        let y = 0.40 + 0.004 * Double(i)
+        if r.process(contacts: [t(1, 0.10, y), t(2, 0.15, y)], timestamp: 1 + Double(i) * 0.01, configuration: c).phase == .accepted { accepted = true }
+    }
+    expect(!accepted && r.decision.phase == .rejected, "two fingers never slide")
+}
+
+func testSlideIdentityReplacementRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    slide(&r, c)
+    expect(r.process(contacts: [t(9, 0.1, 0.452)], timestamp: 1.13, configuration: c).phase == .rejected, "new id rejected")
+}
+
+func testSlideRestingFingerRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    for i in 0...50 { _ = r.process(contacts: [t(1, 0.1, 0.4)], timestamp: 1 + Double(i) * 0.01, configuration: c) }
+    expect(r.decision.phase == .rejected, "resting rejected")
+    expect(r.process(contacts: [t(1, 0.1, 0.5)], timestamp: 1.51, configuration: c).phase == .rejected, "cannot rearm without lift")
+    _ = r.process(contacts: [], timestamp: 1.52, configuration: c)
+    expect(r.process(contacts: [t(2, 0.1, 0.4)], timestamp: 1.53, configuration: c).phase == .gathering, "fresh contact gathers")
+}
+
+func testSlideJitterRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    for i in 0...16 { _ = r.process(contacts: [t(1, 0.1, i % 2 == 0 ? 0.4 : 0.405)], timestamp: 1 + Double(i) * 0.01, configuration: c) }
+    expect(r.decision.phase == .rejected, "jitter rejected")
+}
+
+func testSlideTrackingGapRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    slide(&r, c)
+    expect(r.process(contacts: [t(1, 0.1, 0.5)], timestamp: 1.5, configuration: c).phase == .rejected, "gap rejected")
+}
+
+func testSlideHorizontalMotionRejected() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    for i in 0...12 { _ = r.process(contacts: [t(1, 0.1 + Double(i) * 0.003, 0.4)], timestamp: 1 + Double(i) * 0.01, configuration: c) }
+    expect(r.decision.phase == .rejected, "sideways rejected")
+}
+
+func testSlideTypingCooldown() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    _ = r.keyDown(at: 1.0)
+    expect(slide(&r, c, start: 1.1).phase == .rejected, "blocked during cooldown")
+    _ = r.process(contacts: [], timestamp: 1.3, configuration: c)
+    expect(slide(&r, c, start: 2.0).phase == .accepted, "accepted after cooldown")
+}
+
+func testSlideRejectedStaysRejectedUntilLift() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    _ = r.process(contacts: [t(1, 0.5, 0.4)], timestamp: 1, configuration: c)
+    var stuck = true
+    for i in 1...20 {
+        if r.process(contacts: [t(1, 0.1, 0.4 + Double(i) * 0.004)], timestamp: 1 + Double(i) * 0.01, configuration: c).phase != .rejected { stuck = false }
+    }
+    expect(stuck, "stays rejected")
+    _ = r.process(contacts: [], timestamp: 1.3, configuration: c)
+    expect(slide(&r, c, start: 2).phase == .accepted, "accepts after lift")
+}
+
+func testSlideDisabledRegionRejected() {
+    var c = slideConfig()
+    c.enabledRegions = [.right]
+    var r = EdgeGestureRecognizer()
+    expect(r.process(contacts: [t(1, 0.1, 0.4)], timestamp: 1, configuration: c).phase == .rejected, "disabled edge")
+}
+
+func testSlideSettingsChangeCancels() {
+    let c = slideConfig()
+    var r = EdgeGestureRecognizer()
+    slide(&r, c)
+    var changed = c
+    changed.leftWidth = 0.3
+    expect(r.process(contacts: [t(1, 0.1, 0.452)], timestamp: 1.13, configuration: changed).phase == .rejected, "settings change cancels")
+}
+
+// MARK: - Corner tap tests
+
+func cornerConfig() -> TapConfiguration {
+    var c = TapConfiguration()
+    c.requiredFingers = 1
+    c.cornerFingers = 1
+    c.slots = ["topLeftCorner.doubleTap"]
+    return c
+}
+
+@discardableResult
+func tap(_ r: inout EdgeTapRecognizer, _ c: TapConfiguration, at start: Double, x: Double = 0.05, y: Double = 0.95,
+         hold: Double = 0.06, travel: Double = 0, contacts: Int = 1) -> TapEvent? {
+    var steps = [start]
+    var s = start + 0.03
+    while s < start + hold - 1e-9 { steps.append(s); s += 0.03 }
+    for (i, time) in steps.enumerated() {
+        let dy = steps.count > 1 ? travel * Double(i) / Double(steps.count - 1) : 0
+        let fingers = (0..<contacts).map { t(Int32($0 + 1), x + Double($0) * 0.01, y - dy) }
+        _ = r.process(contacts: fingers, timestamp: time, configuration: c)
+    }
+    return r.process(contacts: [], timestamp: start + hold, configuration: c)
+}
+
+func testCornerDoubleTapFires() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    expect(tap(&r, c, at: 1.0) == nil, "first tap waits")
+    expect(tap(&r, c, at: 1.20) == TapEvent(region: .topLeftCorner, gesture: .doubleTap), "second tap fires")
+}
+
+func testCornerSingleTapDoesNothing() {
+    var r = EdgeTapRecognizer()
+    expect(tap(&r, cornerConfig(), at: 1.0) == nil, "single tap")
+}
+
+func testCornerSlowSecondTapDoesNothing() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0)
+    expect(tap(&r, c, at: 1.56) == nil, "too slow")
+}
+
+func testCornerWithoutActionIgnored() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0, x: 0.95)
+    expect(tap(&r, c, at: 1.2, x: 0.95) == nil, "no action in top-right")
+}
+
+func testCornerTapWithTwoFingersIgnored() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0, contacts: 2)
+    expect(tap(&r, c, at: 1.2, contacts: 2) == nil, "two fingers ignored")
+}
+
+func testCornerTapTooLongIgnored() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0, hold: 0.30)
+    expect(tap(&r, c, at: 1.40) == nil, "long first tap does not count")
+}
+
+func testCornerTapWithTravelIgnored() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0, travel: 0.04)
+    expect(tap(&r, c, at: 1.2, travel: 0.04) == nil, "moving taps ignored")
+}
+
+func testCornerTapClaimsClick() {
+    var r = EdgeTapRecognizer()
+    tap(&r, cornerConfig(), at: 1.0)
+    expect(abs(r.claimsClicksUntil - 1.46) < 1e-9, "claims until \(r.claimsClicksUntil)")
+}
+
+func testCornerTapAfterTypingIgnored() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    r.keyDown(at: 1.0)
+    tap(&r, c, at: 1.1)
+    expect(tap(&r, c, at: 1.3) == nil, "typing blocks")
+}
+
+func testCornerClickCancelsPending() {
+    let c = cornerConfig()
+    var r = EdgeTapRecognizer()
+    tap(&r, c, at: 1.0)
+    r.click()
+    expect(tap(&r, c, at: 1.2) == nil, "click cancels")
+}
+
+// MARK: - Tap recovery, level and detent tests
+
+func testTapRecoveryAllowsTwoPerWindow() {
+    var r = TapRecovery()
+    expect(r.mayResume(trusted: true, at: 1.0), "first")
+    expect(r.mayResume(trusted: true, at: 1.5), "second")
+    expect(!r.mayResume(trusted: true, at: 1.9), "third refused")
+    expect(r.mayResume(trusted: true, at: 3.6), "window passed")
+}
+
+func testTapRecoveryRefusesWhenUntrusted() {
+    var r = TapRecovery()
+    expect(!r.mayResume(trusted: false, at: 1.0), "untrusted refused")
+}
+
+func testLevelFollowsDelta() {
+    var v = RelativeGestureValue(value: 0.5)
+    let out = v.apply(delta: 0.1, sensitivity: 1, inverted: false, bounds: 0...1, scale: 1, notches: [], capture: 0)
+    expect(abs(out - 0.59) < 1e-9, "got \(out)")
+}
+
+func testLevelClampsAndReversesImmediately() {
+    var v = RelativeGestureValue(value: 0.95)
+    expect(v.apply(delta: 0.5, sensitivity: 1, inverted: false, bounds: 0...1) == 1.0, "clamped")
+    let back = v.apply(delta: -0.1, sensitivity: 1, inverted: false, bounds: 0...1)
+    expect(abs(back - 0.91) < 1e-9, "reversed to \(back)")
+}
+
+func testLevelInverted() {
+    var v = RelativeGestureValue(value: 0.5)
+    let out = v.apply(delta: 0.1, sensitivity: 1, inverted: true, bounds: 0...1)
+    expect(abs(out - 0.41) < 1e-9, "got \(out)")
+}
+
+func testLevelIgnoresNonFinite() {
+    var v = RelativeGestureValue(value: 0.5)
+    expect(v.apply(delta: .nan, sensitivity: 1, inverted: false, bounds: 0...1) == 0.5, "unchanged")
+}
+
+func testDetentBeginTicks() {
+    var d = DetentHaptics()
+    expect(d.begin(value: 0.5, at: 0) == .step, "catch tick")
+}
+
+func testDetentTicksEveryFivePercent() {
+    var d = DetentHaptics()
+    _ = d.begin(value: 0.50, at: 0)
+    expect(d.update(value: 0.548, bounds: 0...1, at: 0.10) == .step, "55 ticks")
+    expect(d.update(value: 0.549, bounds: 0...1, at: 0.20) == nil, "no repeat")
+}
+
+func testDetentLimitIsStop() {
+    var d = DetentHaptics()
+    _ = d.begin(value: 0.97, at: 0)
+    expect(d.update(value: 1.0, bounds: 0...1, at: 0.10) == .stop, "limit is stop")
+    expect(d.update(value: 1.0, bounds: 0...1, at: 0.20) == nil, "no repeat at limit")
+}
+
+func testDetentRateLimited() {
+    var d = DetentHaptics()
+    _ = d.begin(value: 0.50, at: 0)
+    expect(d.update(value: 0.548, bounds: 0...1, at: 0.10) == .step, "first")
+    expect(d.update(value: 0.598, bounds: 0...1, at: 0.12) == nil, "rate limited")
+}
+
+func testDetentNoChatterOnRest() {
+    var d = DetentHaptics()
+    _ = d.begin(value: 0.50, at: 0)
+    _ = d.update(value: 0.548, bounds: 0...1, at: 0.10)
+    var quiet = true
+    for i in 0..<6 {
+        if d.update(value: i % 2 == 0 ? 0.546 : 0.548, bounds: 0...1, at: 0.2 + Double(i) * 0.1) != nil { quiet = false }
+    }
+    expect(quiet, "no chatter")
+}
+
+func testDetentInactiveBeforeBegin() {
+    var d = DetentHaptics()
+    expect(d.update(value: 0.6, bounds: 0...1, at: 1) == nil, "inactive")
+    _ = d.begin(value: 0.5, at: 2)
+    d.end()
+    expect(d.update(value: 0.6, bounds: 0...1, at: 3) == nil, "inactive after end")
+}
+
 // MARK: - Run
 
 test("testParseKeepsOnlyTouchingStates", testParseKeepsOnlyTouchingStates)
@@ -556,6 +888,44 @@ test("testInboxFirstEnqueueSchedules", testInboxFirstEnqueueSchedules)
 test("testInboxOverflowPoisonsUntilLift", testInboxOverflowPoisonsUntilLift)
 test("testInboxClear", testInboxClear)
 test("testPipelineOutputCarriesFingers", testPipelineOutputCarriesFingers)
+test("testSlideAcceptsDeliberateOneFingerSwipe", testSlideAcceptsDeliberateOneFingerSwipe)
+test("testSlideDeltaFollowsFinger", testSlideDeltaFollowsFinger)
+test("testSlideRightEdge", testSlideRightEdge)
+test("testSlideCenterStartRejected", testSlideCenterStartRejected)
+test("testSlideMicroContactRejected", testSlideMicroContactRejected)
+test("testSlideSecondFingerLocksOut", testSlideSecondFingerLocksOut)
+test("testSlideTwoFingerStartNeverAccepts", testSlideTwoFingerStartNeverAccepts)
+test("testSlideIdentityReplacementRejected", testSlideIdentityReplacementRejected)
+test("testSlideRestingFingerRejected", testSlideRestingFingerRejected)
+test("testSlideJitterRejected", testSlideJitterRejected)
+test("testSlideTrackingGapRejected", testSlideTrackingGapRejected)
+test("testSlideHorizontalMotionRejected", testSlideHorizontalMotionRejected)
+test("testSlideTypingCooldown", testSlideTypingCooldown)
+test("testSlideRejectedStaysRejectedUntilLift", testSlideRejectedStaysRejectedUntilLift)
+test("testSlideDisabledRegionRejected", testSlideDisabledRegionRejected)
+test("testSlideSettingsChangeCancels", testSlideSettingsChangeCancels)
+test("testCornerDoubleTapFires", testCornerDoubleTapFires)
+test("testCornerSingleTapDoesNothing", testCornerSingleTapDoesNothing)
+test("testCornerSlowSecondTapDoesNothing", testCornerSlowSecondTapDoesNothing)
+test("testCornerWithoutActionIgnored", testCornerWithoutActionIgnored)
+test("testCornerTapWithTwoFingersIgnored", testCornerTapWithTwoFingersIgnored)
+test("testCornerTapTooLongIgnored", testCornerTapTooLongIgnored)
+test("testCornerTapWithTravelIgnored", testCornerTapWithTravelIgnored)
+test("testCornerTapClaimsClick", testCornerTapClaimsClick)
+test("testCornerTapAfterTypingIgnored", testCornerTapAfterTypingIgnored)
+test("testCornerClickCancelsPending", testCornerClickCancelsPending)
+test("testTapRecoveryAllowsTwoPerWindow", testTapRecoveryAllowsTwoPerWindow)
+test("testTapRecoveryRefusesWhenUntrusted", testTapRecoveryRefusesWhenUntrusted)
+test("testLevelFollowsDelta", testLevelFollowsDelta)
+test("testLevelClampsAndReversesImmediately", testLevelClampsAndReversesImmediately)
+test("testLevelInverted", testLevelInverted)
+test("testLevelIgnoresNonFinite", testLevelIgnoresNonFinite)
+test("testDetentBeginTicks", testDetentBeginTicks)
+test("testDetentTicksEveryFivePercent", testDetentTicksEveryFivePercent)
+test("testDetentLimitIsStop", testDetentLimitIsStop)
+test("testDetentRateLimited", testDetentRateLimited)
+test("testDetentNoChatterOnRest", testDetentNoChatterOnRest)
+test("testDetentInactiveBeforeBegin", testDetentInactiveBeforeBegin)
 
 print("\(totalPassed) passed, \(totalFailed) failed")
 exit(totalFailed == 0 ? 0 : 1)
