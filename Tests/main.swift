@@ -455,6 +455,57 @@ func testRetryScheduleEnds() {
     expect(schedule.nextDelay() == nil, "ninth call is nil")
 }
 
+// MARK: - Frame inbox tests
+
+func oneContactFrame(_ t: Double) -> TouchFrame { TouchFrame(contacts: [TouchContact(id: 1, x: 0.5, y: 0.5)], timestamp: t) }
+
+func testInboxFirstEnqueueSchedules() {
+    let inbox = FrameInbox()
+    expect(inbox.enqueue(oneContactFrame(1)), "first enqueue schedules")
+    expect(!inbox.enqueue(oneContactFrame(2)), "second does not")
+    let batch = inbox.takeBatch()
+    expect(batch.count == 2 && batch[0].timestamp == 1 && batch[1].timestamp == 2, "batch in order")
+    expect(inbox.enqueue(oneContactFrame(3)), "schedules again after drain")
+}
+
+func testInboxOverflowPoisonsUntilLift() {
+    let inbox = FrameInbox(capacity: 4)
+    for i in 0..<6 { inbox.enqueue(oneContactFrame(Double(i))) }
+    inbox.enqueue(TouchFrame(contacts: [], timestamp: 6))
+    inbox.enqueue(oneContactFrame(7))
+    let batch = inbox.takeBatch()
+    expect(batch.count == 3, "poison, lift, fresh frame; got \(batch.count)")
+    if batch.count == 3 {
+        expect(batch[0].contacts == nil, "poison frame first")
+        expect(batch[1].contacts?.isEmpty == true, "lift second")
+        expect(batch[2].contacts?.count == 1, "fresh frame third")
+    }
+}
+
+func testInboxClear() {
+    let inbox = FrameInbox()
+    inbox.enqueue(oneContactFrame(1))
+    inbox.enqueue(oneContactFrame(2))
+    inbox.clear()
+    expect(inbox.takeBatch().isEmpty, "cleared")
+    expect(inbox.enqueue(oneContactFrame(3)), "schedules after clear")
+}
+
+func testPipelineOutputCarriesFingers() {
+    let palm = TouchContact(id: 9, x: 0.5, y: 0.2, major: 26, minor: 16)
+    let f1 = TouchContact(id: 1, x: 0.3, y: 0.6, major: 8, minor: 7)
+    let f2 = TouchContact(id: 2, x: 0.4, y: 0.6, major: 8, minor: 7)
+    var p = TouchPipeline()
+    var out = p.handle(contacts: [palm, f1, f2], timestamp: 1, now: 1, config: TapConfig())
+    expect(out.fingers.count == 2, "palm filtered out")
+    p = TouchPipeline()
+    p.palmRejection = false
+    out = p.handle(contacts: [palm, f1, f2], timestamp: 1, now: 1, config: TapConfig())
+    expect(out.fingers.count == 3, "palm kept when rejection off")
+    out = p.handle(contacts: nil, timestamp: 1, now: 1, config: TapConfig())
+    expect(out.fingers.isEmpty, "malformed has no fingers")
+}
+
 // MARK: - Run
 
 test("testParseKeepsOnlyTouchingStates", testParseKeepsOnlyTouchingStates)
@@ -501,6 +552,10 @@ test("testHapticGateBlocksWithinInterval", testHapticGateBlocksWithinInterval)
 test("testHapticGateRejectsNonFiniteTime", testHapticGateRejectsNonFiniteTime)
 test("testRetryScheduleYieldsDelaysInOrder", testRetryScheduleYieldsDelaysInOrder)
 test("testRetryScheduleEnds", testRetryScheduleEnds)
+test("testInboxFirstEnqueueSchedules", testInboxFirstEnqueueSchedules)
+test("testInboxOverflowPoisonsUntilLift", testInboxOverflowPoisonsUntilLift)
+test("testInboxClear", testInboxClear)
+test("testPipelineOutputCarriesFingers", testPipelineOutputCarriesFingers)
 
 print("\(totalPassed) passed, \(totalFailed) failed")
 exit(totalFailed == 0 ? 0 : 1)
