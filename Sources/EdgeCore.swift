@@ -334,6 +334,43 @@ struct EdgeGestureRecognizer {
 }
 
 
+/// Precision and speed shaping for continuous levels. Pure: no clocks or AppKit.
+/// Sliding inward from the edge trades range for control, like scrubbing a
+/// video; a quick flick covers more range than a slow, deliberate movement.
+struct GestureFeel: Equatable {
+    var precision = true
+    var acceleration = true
+    static let precisionDeadZone = 0.03
+    static let precisionTravel = 0.18
+    static let finestScale = 0.2
+    private static let curve: [(speed: Double, scale: Double)] = [(0.15, 0.55), (0.5, 1), (1.5, 1.8), (2.5, 2.2)]
+
+    func precisionScale(inward: Double) -> Double {
+        guard precision, inward.isFinite else { return 1 }
+        let progress = min(1, max(0, (inward - Self.precisionDeadZone) / Self.precisionTravel))
+        return 1 - progress * (1 - Self.finestScale)
+    }
+
+    func accelerationScale(speed: Double) -> Double {
+        guard acceleration, speed.isFinite, speed >= 0 else { return 1 }
+        let points = Self.curve
+        if speed <= points[0].speed { return points[0].scale }
+        for (low, high) in zip(points, points.dropFirst()) where speed <= high.speed {
+            return low.scale + (speed - low.speed) / (high.speed - low.speed) * (high.scale - low.scale)
+        }
+        return points[points.count - 1].scale
+    }
+
+    /// Fine control wins: a fast inward slide must never undo precision.
+    func scale(speed: Double, inward: Double) -> Double {
+        let fine = precisionScale(inward: inward)
+        let speedScale = accelerationScale(speed: speed)
+        return fine < 1 ? fine * min(1, speedScale) : speedScale
+    }
+
+    func isFine(inward: Double) -> Bool { precisionScale(inward: inward) < 0.999 }
+}
+
 /// Clamp each relative sample, so overshooting a bound never delays reversal.
 /// Notches are magnetic: within `capture` of one, the level rests on it until
 /// continuous travel carries it back out, which is what makes it feel like a
@@ -631,6 +668,13 @@ struct DetentHaptics {
         guard let strength = pulse(stops.isEmpty ? .step : .stop, at: time) else { return nil }
         quiet = (last.0, rising, last.1)
         return strength
+    }
+
+    /// A one-off tick inside the slide, such as precision engaging. It keeps the
+    /// slide's cadence, so the next detent is never silently dropped.
+    mutating func cue(at time: Double) -> Bool {
+        guard previous != nil, time.isFinite else { return false }
+        return pulse(.step, at: time) != nil
     }
 
     mutating func end() {

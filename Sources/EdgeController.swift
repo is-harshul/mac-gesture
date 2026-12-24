@@ -61,6 +61,10 @@ final class EdgeController {
     private var control: LevelControl?
     private var value: RelativeGestureValue?
     private var detents = DetentHaptics()
+    /// Kinara's defaults: sliding inward from the edge trades range for control,
+    /// and a quick flick covers more range than a slow, deliberate movement.
+    private let feel = GestureFeel(precision: true, acceleration: true)
+    private var fineEngaged = false
     private var lastTargetCheck = 0.0
     private var inputWatchdog: Timer?
     /// Set while frames are drained inside the input tap, where a slide must not
@@ -260,6 +264,7 @@ final class EdgeController {
         let now = ProcessInfo.processInfo.systemUptime
         self.control = control
         value = RelativeGestureValue(value: start)
+        fineEngaged = false
         lastTargetCheck = now
         if let strength = detents.begin(value: start, at: now) { play(strength) }
         LevelHUD.shared.show(symbolName: control.symbolName, title: control.title, value: start)
@@ -280,13 +285,24 @@ final class EdgeController {
                 return
             }
         }
+        let fine = feel.isFine(inward: decision.inward)
+        let entersFine = fine && !fineEngaged
+        fineEngaged = fine
         let previous = level.value
-        let requested = level.apply(delta: decision.delta, sensitivity: 1, inverted: false, bounds: 0...1)
+        let requested = level.apply(delta: decision.delta, sensitivity: 1, inverted: false, bounds: 0...1,
+                                    scale: feel.scale(speed: decision.speed, inward: decision.inward))
         value = level
-        guard abs(requested - previous) > 0.000_01 else { return }
+        guard abs(requested - previous) > 0.000_01 else {
+            if entersFine { softCue(at: now) }
+            return
+        }
         LevelWriter.shared.request(requested, on: control)
         LevelHUD.shared.show(symbolName: control.symbolName, title: control.title, value: requested)
-        if let strength = detents.update(value: requested, bounds: 0...1, at: now) { play(strength) }
+        if let strength = detents.update(value: requested, bounds: 0...1, at: now) {
+            play(strength)
+        } else if entersFine {
+            softCue(at: now)
+        }
     }
 
     /// The only way a slide ends. Safe to call when no slide is in progress.
@@ -301,6 +317,12 @@ final class EdgeController {
         releasePointer()
         inputWatchdog?.invalidate()
         inputWatchdog = nil
+    }
+
+    /// Precision engaging: a soft tick, as in Kinara.
+    private func softCue(at time: Double) {
+        guard hapticStyle != .off, detents.cue(at: time) else { return }
+        HapticOutput.play(.soft)
     }
 
     private func play(_ strength: DetentStrength) {

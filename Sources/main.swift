@@ -319,6 +319,8 @@ let kMaxMovement = "maxMovement"
 let kPalmRejection = "palmRejection"
 let kIgnoreWhileTyping = "ignoreWhileTyping"
 let kHapticStyle = "hapticStyle"
+let kEdgeSlidesEnabled = "edgeSlidesEnabled"
+let kCornerTapsEnabled = "cornerTapsEnabled"
 
 func loadPreferences() {
     if let s = defaults.string(forKey: gesture3.prefKey), let a = TapAction(rawValue: s) { gesture3.action = a }
@@ -331,6 +333,16 @@ func loadPreferences() {
     if defaults.object(forKey: kIgnoreWhileTyping) != nil { ignoreWhileTyping = defaults.bool(forKey: kIgnoreWhileTyping) }
     hapticStyle = defaults.string(forKey: kHapticStyle).flatMap(HapticStyle.init(rawValue:)) ?? .standard
     pipeline.palmRejection = palmRejectionEnabled
+
+    let edges = EdgeController.shared
+    edges.slidesEnabled = defaults.bool(forKey: kEdgeSlidesEnabled)
+    edges.cornersEnabled = defaults.bool(forKey: kCornerTapsEnabled)
+    edges.leftEdge = defaults.string(forKey: "edge_left").flatMap(EdgeControlKind.init(rawValue:)) ?? .brightness
+    edges.rightEdge = defaults.string(forKey: "edge_right").flatMap(EdgeControlKind.init(rawValue:)) ?? .volume
+    for corner in Corner.allCases {
+        let action = defaults.string(forKey: "corner_\(corner.rawValue)").flatMap(TapAction.init(rawValue:)) ?? .none
+        edges.cornerActions[corner] = action == .customShortcut ? TapAction.none : action
+    }
 
     // Load custom shortcuts
     for fc in [3, 4, 5] {
@@ -363,6 +375,15 @@ func savePreferences() {
     defaults.set(palmRejectionEnabled, forKey: kPalmRejection)
     defaults.set(ignoreWhileTyping, forKey: kIgnoreWhileTyping)
     defaults.set(hapticStyle.rawValue, forKey: kHapticStyle)
+
+    let edges = EdgeController.shared
+    defaults.set(edges.slidesEnabled, forKey: kEdgeSlidesEnabled)
+    defaults.set(edges.cornersEnabled, forKey: kCornerTapsEnabled)
+    defaults.set(edges.leftEdge.rawValue, forKey: "edge_left")
+    defaults.set(edges.rightEdge.rawValue, forKey: "edge_right")
+    for corner in Corner.allCases {
+        defaults.set((edges.cornerActions[corner] ?? .none).rawValue, forKey: "corner_\(corner.rawValue)")
+    }
 
     // Save custom shortcuts
     for fc in [3, 4, 5] {
@@ -691,6 +712,7 @@ class GesturePopoverVC: NSViewController {
     var actionContainer: NSView!
     var actionButtons: [NSButton] = []
     var selectedTab = 0  // 0=3F, 1=4F, 2=5F — default to 3F (primary default gesture)
+    var page = 0         // 0=Taps, 1=Edges, 2=Settings
     var shortcutRecorderBtn: NSButton?
     var keyMonitor: Any?
     var isRecording = false
@@ -737,6 +759,123 @@ class GesturePopoverVC: NSViewController {
 
         sep(&y)
 
+        switch page {
+        case 1: buildEdgesPage(&y)
+        case 2: buildSettingsPage(&y)
+        default: buildTapsPage(&y)
+        }
+
+        sep(&y)
+
+        // ── PAGE CONTROL ──
+        let pageControl = NSSegmentedControl(labels: ["Taps", "Edges", "Settings"], trackingMode: .selectOne,
+                                             target: self, action: #selector(pageChanged(_:)))
+        pageControl.selectedSegment = page
+        pageControl.segmentStyle = .texturedRounded
+        pageControl.frame = NSRect(x: padH, y: y, width: innerW, height: 26)
+        for i in 0..<3 { pageControl.setWidth(innerW / 3, forSegment: i) }
+        view.addSubview(pageControl)
+        y += 30
+
+        sep(&y)
+
+        // ── ENABLED TOGGLE ──
+        let enableBtn = makeCheckbox("Enabled", checked: isEnabled, action: #selector(appDelegate?.toggleEnabled))
+        enableBtn.target = appDelegate
+        enableBtn.font = .systemFont(ofSize: 12, weight: .medium)
+        enableBtn.frame.origin = CGPoint(x: padH, y: y)
+        view.addSubview(enableBtn)
+        y += 24
+
+        sep(&y)
+
+        // ── ACCESSIBILITY STATUS ──
+        let granted = isAccessibilityGranted()
+        let accessBg = NSView(frame: NSRect(x: padH, y: y, width: innerW, height: 28))
+        accessBg.wantsLayer = true
+        accessBg.layer?.cornerRadius = 6
+        let softGreen = NSColor(red: 0.53, green: 0.92, blue: 0.45, alpha: 0.95)
+        let softAmber = NSColor(red: 0.72, green: 0.62, blue: 0.20, alpha: 0.95)
+        accessBg.layer?.backgroundColor = granted
+            ? softGreen.withAlphaComponent(0.1).cgColor
+            : softAmber.withAlphaComponent(0.1).cgColor
+        view.addSubview(accessBg)
+
+        let dotColor: NSColor = granted ? softGreen : softAmber
+        let dotLabel = NSTextField(labelWithString: "●")
+        dotLabel.font = .systemFont(ofSize: 10)
+        dotLabel.textColor = dotColor
+        dotLabel.sizeToFit()
+        dotLabel.frame.origin = CGPoint(x: padH + 8, y: y + 7)
+        view.addSubview(dotLabel)
+
+        let statusText = granted ? "Accessibility: Granted" : "Accessibility: Not Granted"
+        let statusLabel = NSTextField(labelWithString: statusText)
+        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        statusLabel.textColor = granted ? softGreen : softAmber
+        statusLabel.sizeToFit()
+        statusLabel.frame.origin = CGPoint(x: padH + 22, y: y + 6)
+        view.addSubview(statusLabel)
+
+        if !granted {
+            let grantBtn = makeLink("Grant →", action: #selector(openAccessSettings), color: softAmber)
+            grantBtn.target = self
+            grantBtn.font = .systemFont(ofSize: 11, weight: .medium)
+            grantBtn.sizeToFit()
+            grantBtn.frame.origin = CGPoint(x: W - padH - grantBtn.frame.width - 6, y: y + 5)
+            view.addSubview(grantBtn)
+        }
+        y += 30
+
+        // ── HEADER ──
+        let header = NSTextField(labelWithString: "MacGesture")
+        header.font = .boldSystemFont(ofSize: 15)
+        header.textColor = .labelColor
+        header.sizeToFit()
+        header.frame.origin = CGPoint(x: padH, y: y - 4)
+        view.addSubview(header)
+
+        let summaryText = gesturesSummaryShort()
+        let summary = NSTextField(labelWithString: summaryText)
+        summary.font = .systemFont(ofSize: 9)
+        summary.textColor = .tertiaryLabelColor
+        summary.sizeToFit()
+        summary.frame.origin = CGPoint(x: W - padH - summary.frame.width, y: y + 2)
+        view.addSubview(summary)
+        y += 22 + padVTop
+
+        // Final — set both the view frame and preferredContentSize so the
+        // popover sizes correctly on every open, not just the first time.
+        let finalSize = NSSize(width: W, height: y)
+        view.frame = NSRect(origin: .zero, size: finalSize)
+        preferredContentSize = finalSize
+    }
+
+    func buildTapsPage(_ y: inout CGFloat) {
+        let innerW = W - padH * 2
+        // ── ACTION LIST (for selected tab) ──
+        actionContainer = NSView(frame: NSRect(x: 0, y: y, width: W, height: 0))
+        view.addSubview(actionContainer)
+        buildActionList()
+        y += actionContainer.frame.height
+
+        sep(&y)
+
+        // ── TAB CONTROL ──
+        tabControl = NSSegmentedControl(labels: ["3F", "4F", "5F"], trackingMode: .selectOne,
+                                         target: self, action: #selector(tabChanged))
+        tabControl.selectedSegment = selectedTab
+        tabControl.segmentStyle = .texturedRounded
+        tabControl.frame = NSRect(x: padH, y: y, width: innerW, height: 26)
+        let segmentWidth = innerW / 3
+        for i in 0..<3 { tabControl.setWidth(segmentWidth, forSegment: i) }
+        view.addSubview(tabControl)
+        updateTabAppearance()
+        y += 30
+    }
+
+    func buildSettingsPage(_ y: inout CGFloat) {
+        let innerW = W - padH * 2
         // ── TOOLS ──
         let debugBtn = makeCheckbox("Debug Logging", checked: debugMode, action: #selector(appDelegate?.toggleDebug))
         debugBtn.target = appDelegate
@@ -830,101 +969,80 @@ class GesturePopoverVC: NSViewController {
         hapticPopup.target = appDelegate; hapticPopup.action = #selector(appDelegate?.hapticChanged(_:))
         view.addSubview(hapticPopup)
         y += 28
+    }
 
-        sep(&y)
+    func buildEdgesPage(_ y: inout CGFloat) {
+        let edges = EdgeController.shared
+        let popupW: CGFloat = 150
 
-        // ── ACTION LIST (for selected tab) ──
-        actionContainer = NSView(frame: NSRect(x: 0, y: y, width: W, height: 0))
-        view.addSubview(actionContainer)
-        buildActionList()
-        y += actionContainer.frame.height
-
-        sep(&y)
-
-        // ── TAB CONTROL ──
-        tabControl = NSSegmentedControl(labels: ["3F", "4F", "5F"], trackingMode: .selectOne,
-                                         target: self, action: #selector(tabChanged))
-        tabControl.selectedSegment = selectedTab
-        tabControl.segmentStyle = .texturedRounded
-        tabControl.frame = NSRect(x: padH, y: y, width: innerW, height: 26)
-        let segmentWidth = innerW / 3
-        for i in 0..<3 { tabControl.setWidth(segmentWidth, forSegment: i) }
-        view.addSubview(tabControl)
-        updateTabAppearance()
-        y += 30
-
-        sep(&y)
-
-        // ── ENABLED TOGGLE ──
-        let enableBtn = makeCheckbox("Enabled", checked: isEnabled, action: #selector(appDelegate?.toggleEnabled))
-        enableBtn.target = appDelegate
-        enableBtn.font = .systemFont(ofSize: 12, weight: .medium)
-        enableBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(enableBtn)
-        y += 24
-
-        sep(&y)
-
-        // ── ACCESSIBILITY STATUS ──
-        let granted = isAccessibilityGranted()
-        let accessBg = NSView(frame: NSRect(x: padH, y: y, width: innerW, height: 28))
-        accessBg.wantsLayer = true
-        accessBg.layer?.cornerRadius = 6
-        let softGreen = NSColor(red: 0.53, green: 0.92, blue: 0.45, alpha: 0.95)
-        let softAmber = NSColor(red: 0.72, green: 0.62, blue: 0.20, alpha: 0.95)
-        accessBg.layer?.backgroundColor = granted
-            ? softGreen.withAlphaComponent(0.1).cgColor
-            : softAmber.withAlphaComponent(0.1).cgColor
-        view.addSubview(accessBg)
-
-        let dotColor: NSColor = granted ? softGreen : softAmber
-        let dotLabel = NSTextField(labelWithString: "●")
-        dotLabel.font = .systemFont(ofSize: 10)
-        dotLabel.textColor = dotColor
-        dotLabel.sizeToFit()
-        dotLabel.frame.origin = CGPoint(x: padH + 8, y: y + 7)
-        view.addSubview(dotLabel)
-
-        let statusText = granted ? "Accessibility: Granted" : "Accessibility: Not Granted"
-        let statusLabel = NSTextField(labelWithString: statusText)
-        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        statusLabel.textColor = granted ? softGreen : softAmber
-        statusLabel.sizeToFit()
-        statusLabel.frame.origin = CGPoint(x: padH + 22, y: y + 6)
-        view.addSubview(statusLabel)
-
-        if !granted {
-            let grantBtn = makeLink("Grant →", action: #selector(openAccessSettings), color: softAmber)
-            grantBtn.target = self
-            grantBtn.font = .systemFont(ofSize: 11, weight: .medium)
-            grantBtn.sizeToFit()
-            grantBtn.frame.origin = CGPoint(x: W - padH - grantBtn.frame.width - 6, y: y + 5)
-            view.addSubview(grantBtn)
+        // Built bottom-up, like the rest of the popover.
+        note("With tap to click on, a single tap in a corner that has an action will not click.", at: &y)
+        for (i, corner) in Corner.allCases.enumerated().reversed() {
+            let popup = NSPopUpButton(frame: NSRect(x: W - padH - popupW, y: y, width: popupW, height: 24), pullsDown: false)
+            popup.font = .systemFont(ofSize: 11); popup.controlSize = .small
+            popup.addItem(withTitle: TapAction.none.displayName)
+            popup.item(at: 0)?.representedObject = TapAction.none.rawValue
+            let current = edges.cornerActions[corner] ?? .none
+            for action in selectableActions {
+                popup.addItem(withTitle: action.displayName)
+                popup.lastItem?.representedObject = action.rawValue
+                if action == current { popup.select(popup.lastItem) }
+            }
+            popup.tag = i
+            popup.target = appDelegate; popup.action = #selector(appDelegate?.cornerActionChanged(_:))
+            popup.isEnabled = edges.cornersEnabled
+            popup.alphaValue = edges.cornersEnabled ? 1.0 : 0.4
+            view.addSubview(popup)
+            rowLabel(corner.title, y: y)
+            y += 28
         }
-        y += 30
+        let cornerBtn = makeCheckbox("One-Finger Corner Double-Tap", checked: edges.cornersEnabled,
+                                     action: #selector(appDelegate?.toggleCornerTaps))
+        cornerBtn.target = appDelegate
+        cornerBtn.frame.origin = CGPoint(x: padH, y: y)
+        view.addSubview(cornerBtn)
+        y += 22
+        sectionHeader("CORNER DOUBLE-TAP", at: &y)
 
-        // ── HEADER ──
-        let header = NSTextField(labelWithString: "MacGesture")
-        header.font = .boldSystemFont(ofSize: 15)
-        header.textColor = .labelColor
-        header.sizeToFit()
-        header.frame.origin = CGPoint(x: padH, y: y - 4)
-        view.addSubview(header)
+        sep(&y)
 
-        let summaryText = gesturesSummaryShort()
-        let summary = NSTextField(labelWithString: summaryText)
-        summary.font = .systemFont(ofSize: 9)
-        summary.textColor = .tertiaryLabelColor
-        summary.sizeToFit()
-        summary.frame.origin = CGPoint(x: W - padH - summary.frame.width, y: y + 2)
-        view.addSubview(summary)
-        y += 22 + padVTop
+        note("Slide one finger up or down along an edge, like a slider. The pointer stays put while you slide.", at: &y)
+        for (tag, side) in [(1, "Right Edge"), (0, "Left Edge")] {
+            let popup = NSPopUpButton(frame: NSRect(x: W - padH - popupW, y: y, width: popupW, height: 24), pullsDown: false)
+            popup.font = .systemFont(ofSize: 11); popup.controlSize = .small
+            let current = tag == 0 ? edges.leftEdge : edges.rightEdge
+            for kind in EdgeControlKind.allCases {
+                popup.addItem(withTitle: kind.title)
+                popup.lastItem?.representedObject = kind.rawValue
+                if kind == current { popup.select(popup.lastItem) }
+            }
+            popup.tag = tag
+            popup.target = appDelegate; popup.action = #selector(appDelegate?.edgeKindChanged(_:))
+            popup.isEnabled = edges.slidesEnabled
+            popup.alphaValue = edges.slidesEnabled ? 1.0 : 0.4
+            view.addSubview(popup)
+            rowLabel(side, y: y)
+            y += 28
+        }
+        let slideBtn = makeCheckbox("Edge Sliders", checked: edges.slidesEnabled,
+                                    action: #selector(appDelegate?.toggleEdgeSlides))
+        slideBtn.target = appDelegate
+        slideBtn.frame.origin = CGPoint(x: padH, y: y)
+        view.addSubview(slideBtn)
+        y += 22
+        sectionHeader("EDGE SLIDERS", at: &y)
+    }
 
-        // Final — set both the view frame and preferredContentSize so the
-        // popover sizes correctly on every open, not just the first time.
-        let finalSize = NSSize(width: W, height: y)
-        view.frame = NSRect(origin: .zero, size: finalSize)
-        preferredContentSize = finalSize
+    @objc func pageChanged(_ sender: NSSegmentedControl) {
+        stopRecording()
+        page = sender.selectedSegment
+        refresh()
+    }
+
+    /// Rebuilds and resizes the popover in place.
+    func refresh() {
+        rebuildUI()
+        appDelegate?.popover.contentSize = preferredContentSize
     }
 
     func buildActionList() {
@@ -1188,6 +1306,28 @@ class GesturePopoverVC: NSViewController {
         y += 16
     }
 
+    /// A label on the left of a row whose control sits on the right.
+    func rowLabel(_ text: String, y: CGFloat) {
+        let l = NSTextField(labelWithString: text)
+        l.font = .systemFont(ofSize: 11)
+        l.textColor = .secondaryLabelColor
+        l.sizeToFit()
+        l.frame.origin = CGPoint(x: padH, y: y + 4)
+        view.addSubview(l)
+    }
+
+    /// A wrapped secondary note.
+    func note(_ text: String, at y: inout CGFloat) {
+        let l = NSTextField(wrappingLabelWithString: text)
+        l.font = .systemFont(ofSize: 10)
+        l.textColor = .secondaryLabelColor
+        l.preferredMaxLayoutWidth = W - padH * 2
+        let height = ceil(l.sizeThatFits(NSSize(width: W - padH * 2, height: 200)).height)
+        l.frame = NSRect(x: padH, y: y, width: W - padH * 2, height: height)
+        view.addSubview(l)
+        y += height + 6
+    }
+
     func label(_ text: String, at y: inout CGFloat) {
         let l = NSTextField(labelWithString: text)
         l.font = .systemFont(ofSize: 11)
@@ -1229,7 +1369,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             accessibilityWasGranted = granted
             print(granted ? "✅ Accessibility granted" : "⚠️ Accessibility removed")
             if granted { installKeyMonitor() }
-            if popover.isShown { popoverVC.rebuildUI() }
+            if popover.isShown { popoverVC.refresh() }
         }
         if registeredDevices.isEmpty {
             if debugMode { print("🔁 No trackpad running, retrying") }
@@ -1329,6 +1469,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     : g.action.displayName
                 active.append("\(fc)F→\(name)")
             }
+            let edges = EdgeController.shared
+            if edges.slidesEnabled { active.append("edges") }
+            if edges.cornersEnabled { active.append("corners") }
             statusItem.button?.toolTip = active.isEmpty
                 ? "MacGesture — No gestures configured"
                 : "MacGesture — \(active.joined(separator: ", "))"
@@ -1410,6 +1553,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         maxMovement = val
         savePreferences()
         print("📏 Movement tolerance → \(String(format: "%.1f", val * 100))mm")
+    }
+
+    // MARK: - Edge sliders and corner taps
+
+    func edgeSettingsChanged() {
+        savePreferences()
+        EdgeController.shared.settingsChanged()
+        updateIcon()
+    }
+
+    @objc func toggleEdgeSlides(_ sender: NSButton) {
+        EdgeController.shared.slidesEnabled = (sender.state == .on)
+        edgeSettingsChanged()
+        popoverVC.refresh()
+    }
+
+    @objc func toggleCornerTaps(_ sender: NSButton) {
+        EdgeController.shared.cornersEnabled = (sender.state == .on)
+        edgeSettingsChanged()
+        popoverVC.refresh()
+    }
+
+    @objc func edgeKindChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let kind = EdgeControlKind(rawValue: raw) else { return }
+        if sender.tag == 0 { EdgeController.shared.leftEdge = kind } else { EdgeController.shared.rightEdge = kind }
+        edgeSettingsChanged()
+    }
+
+    @objc func cornerActionChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let action = TapAction(rawValue: raw),
+              Corner.allCases.indices.contains(sender.tag) else { return }
+        EdgeController.shared.cornerActions[Corner.allCases[sender.tag]] = action
+        edgeSettingsChanged()
     }
 
     @objc func doRestart() {
