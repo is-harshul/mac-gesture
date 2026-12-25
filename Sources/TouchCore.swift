@@ -215,6 +215,7 @@ struct TouchPipeline {
         var palmsIgnored = 0     // palms first seen in this frame
         var palmSize = 0.0       // mm, largest of them
         var cancelled: String?   // "stale", "malformed" or "palm" when this frame cancelled the gesture
+        var fingers: [TouchContact] = []   // contacts after palm filtering; empty when cancelled
     }
 
     var palmRejection = true { didSet { palmFilter = PalmFilter() } }
@@ -254,8 +255,72 @@ struct TouchPipeline {
             }
             passed = result.fingers
         }
+        output.fingers = passed
         output.verdict = recognizer.process(contacts: passed, timestamp: timestamp, config: config)
         return output
+    }
+}
+
+// MARK: - Frame inbox
+
+struct TouchFrame {
+    let contacts: [TouchContact]?   // nil = malformed
+    let timestamp: Double
+    var device: UnsafeMutableRawPointer? = nil
+}
+
+/// Hands frames from the multitouch thread to the main thread. The main thread can
+/// drain it at any moment, so an event tap can apply every frame already received
+/// before deciding what a click means.
+final class FrameInbox {
+    private let lock = NSLock()
+    private let capacity: Int
+    private var frames: [TouchFrame] = []
+    private var deliveryScheduled = false
+    private var waitingForLift = false
+
+    init(capacity: Int = 64) { self.capacity = max(2, capacity) }
+
+    /// Framework thread. Returns true when the caller must schedule one main-thread drain.
+    @discardableResult
+    func enqueue(_ frame: TouchFrame) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let lifted = frame.contacts?.isEmpty == true
+        if waitingForLift {
+            guard lifted else { return false }
+            waitingForLift = false
+            frames.append(frame)
+        } else if frames.count >= capacity {
+            // A stalled main thread must never replay a backlog: cancel, then wait for a lift.
+            frames.removeAll(keepingCapacity: true)
+            frames.append(TouchFrame(contacts: nil, timestamp: frame.timestamp, device: frame.device))
+            waitingForLift = !lifted
+            if lifted { frames.append(frame) }
+        } else {
+            frames.append(frame)
+        }
+        guard !deliveryScheduled else { return false }
+        deliveryScheduled = true
+        return true
+    }
+
+    /// Main thread. Everything received since the last call, oldest first.
+    func takeBatch() -> [TouchFrame] {
+        lock.lock()
+        defer { lock.unlock() }
+        let result = frames
+        frames = []
+        deliveryScheduled = false
+        return result
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        frames.removeAll(keepingCapacity: true)
+        deliveryScheduled = false
+        waitingForLift = false
     }
 }
 
