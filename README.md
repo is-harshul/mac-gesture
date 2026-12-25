@@ -305,8 +305,8 @@ mac-gesture/
 ├── Sources/EdgeController.swift     # Edge sliders and corner taps: event taps, pointer hold
 ├── Sources/SystemLevels.swift       # Volume (Core Audio) and brightness (DisplayServices)
 ├── Sources/LevelHUD.swift           # On-screen level indicator
-├── Sources/CornerFeedback.swift     # Corner glow and action chip for corner taps
-├── Sources/ScreenLights.swift       # Edge droplet and corner light
+├── Sources/CornerFeedback.swift     # Corner swell and action chip for corner taps
+├── Sources/ScreenLights.swift       # Edge drop and corner swell
 ├── Sources/EdgeMap.swift            # Floating map of edges, corners and taps
 ├── Sources/DeviceWatcher.swift      # Restarts touch detection when trackpads come and go
 ├── Sources/Haptics.swift            # Haptic output
@@ -348,10 +348,10 @@ Both are off until you turn them on in the popover.
 
 - **Edge Sliders**: slide one finger up or down along the left or right edge of the trackpad, like a physical slider. By default the left edge controls brightness and the right edge volume; each edge can be Off, Brightness or Volume. The strips are the outer 20% of the trackpad.
   - Haptic ticks: one when the slider catches, one every 5%, and a firmer one at 0% and 100%. Sliding inward from the edge gives finer control (with a soft tick as it engages); a quick flick covers more range.
-  - The pointer stays where it was and is hidden while you slide. A drop of light rests on the matching screen edge, follows your finger and stretches into a teardrop as you move (turn it off with **Edge droplet**).
+  - The pointer stays where it was and is hidden while you slide. The screen's black bezel pulls in from the matching edge as a drop, like a waterdrop camera notch, rides along with your finger and trails a tail as you move (turn it off with **Edge drop**).
   - Scrolling, pinching and every other macOS gesture are untouched: the app never sees scroll events, and a second finger cancels a slide. A one-finger pointer move that starts inside a strip and travels straight up or down becomes a slide.
   - Brightness works on built-in and Apple displays; volume needs an output device with adjustable volume. A small indicator shows the level.
-- **Corners**: double-tap one finger in a corner (the outer 14% of both axes) to run any action, including Mission Control, App Windows, Show Desktop, Toggle Full Screen, Play / Pause, Mute and Lock Screen. The matching screen corner glows: faintly on the first tap, fully when the action runs (**Corner glow**). **Show action name** adds a chip naming the action. With tap to click on, a single tap in a corner that has an action does not click.
+- **Corners**: double-tap one finger in a corner (the outer 14% of both axes) to run any action, including Mission Control, App Windows, Show Desktop, Toggle Full Screen, Play / Pause, Mute and Lock Screen. The matching screen corner swells inward like black liquid: a little on the first tap, fully with the action's icon when it runs (**Corner swell**). **Show action name** adds a chip naming the action. With tap to click on, a single tap in a corner that has an action does not click.
 - **Edge map**: the Edge map tile, or the Show Edge Map action, shows what every edge, corner and tap does right now. It hides after a few seconds or at the next click.
 
 An input event tap for clicks and key presses exists only while one of these is on; a second tap that holds the pointer exists only during a slide. Both switch themselves off if the app stops responding or Accessibility is removed.
