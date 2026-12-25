@@ -535,7 +535,19 @@ struct PopoverView: View {
     private var moreOptions: some View {
         VStack(alignment: .leading, spacing: 11) {
             Hairline()
-            Button { model.grantAccess() } label: { MenuLabel("Accessibility Settings…", icon: "lock.shield") }
+            if model.hasAccess {
+                Label("Accessibility access granted", systemImage: "checkmark.shield.fill")
+                    .foregroundColor(.green)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help("MacGesture can run actions and edge controls")
+            } else {
+                Button { model.grantAccess() } label: {
+                    Label("Allow Accessibility access…", systemImage: "exclamationmark.shield.fill")
+                        .foregroundColor(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .help("Opens System Settings. If MacGesture is already listed there, this resets the entry.")
+            }
             Button { model.openCoffee() } label: { MenuLabel("Buy me a coffee…", icon: "cup.and.saucer") }
             HStack {
                 Text("Pause gestures").foregroundColor(.secondary)
