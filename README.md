@@ -119,44 +119,9 @@ For manual setup on older systems:
 
 Click the trackpad icon in the menu bar. You'll see three independently configurable gesture sections:
 
-![MacGesture Popover](screenshot.png)
+<img width="322" height="450" alt="Screenshot 2026-12-25 at 18 25 58" src="https://github.com/user-attachments/assets/b8153291-54af-4748-a235-8868c6f662e3" />
 
-```
-┌─────────────────────────────┐
-│ MacGesture                  │
-│   3F → Middle Click         │
-│   4F → Off                  │
-│   5F → Off                  │
-├─────────────────────────────┤
-│ ☑ Enabled                   │
-├─────────────────────────────┤
-│ 3-FINGER TAP  Off           │
-│   Disabled (Off)       ●    │
-│   Mouse                     │
-│     Middle Click             │
-│     Right Click              │
-│   Browser                   │
-│     Close Tab  (⌘W)         │
-│     ...                     │
-├─────────────────────────────┤
-│ 4-FINGER TAP  Middle Click  │
-│   ...                       │
-├─────────────────────────────┤
-│ 5-FINGER TAP  Off           │
-│   ...                       │
-├─────────────────────────────┤
-│ Tap Duration (max)     ▸    │
-│ Movement Tolerance     ▸    │
-├─────────────────────────────┤
-│ Test 4-Finger Action (2s)   │
-│ Restart Touch Detection     │
-│ ☑ Open at Login             │
-│ Debug Logging               │
-├─────────────────────────────┤
-│ Version 3.0                 │
-│ Quit MacGesture             │
-└─────────────────────────────┘
-```
+
 
 ### Custom Keyboard Shortcuts
 
