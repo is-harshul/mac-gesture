@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Feedback in the screen corner that matches the trackpad corner. The first tap
-/// lights the corner faintly; the second lights it fully and grows a chip naming
-/// the action, which then shrinks back into the corner.
+/// swells the corner a little; the second swells it fully with the action's icon,
+/// and can also grow a chip naming the action.
 final class CornerFeedback {
     static let shared = CornerFeedback()
     static let size = NSSize(width: 340, height: 120)
@@ -19,7 +19,7 @@ final class CornerFeedback {
         get { defaults.object(forKey: Self.defaultsKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.defaultsKey) }
     }
-    /// The light in the screen corner, separate from the chip naming the action.
+    /// The corner swell, separate from the chip naming the action.
     var glows: Bool {
         get { defaults.object(forKey: Self.glowKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.glowKey) }
@@ -29,13 +29,13 @@ final class CornerFeedback {
     /// Main thread. The first tap of a double-tap.
     func ping(_ corner: Corner) {
         guard glows, !(model.showsChip && model.corner == corner) else { return }
-        // Heard you: a faint flicker in that corner, waiting for the second tap.
-        CornerLight.shared.flash(corner, strength: 0.5, spread: 0.4)
+        // Heard you: the corner swells a little, waiting for the second tap.
+        CornerSwell.shared.ping(corner)
     }
 
     /// Main thread. The action fired.
     func fire(_ corner: Corner, action: TapAction) {
-        if glows { CornerLight.shared.flash(corner, strength: 1, spread: 1) }
+        if glows { CornerSwell.shared.fire(corner, symbolName: action.symbolName) }
         guard enabled else { return }
         present(corner)
         model.title = action.shortName

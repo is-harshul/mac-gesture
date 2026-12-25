@@ -463,7 +463,7 @@ struct PopoverView: View {
                 SettingRow(label: "Left edge") { kindPicker(Binding(get: { model.leftEdge }, set: { model.leftEdge = $0 })) }
                 SettingRow(label: "Right edge") { kindPicker(Binding(get: { model.rightEdge }, set: { model.rightEdge = $0 })) }
             }.disabled(!model.slidesEnabled).opacity(model.slidesEnabled ? 1 : 0.45)
-            ToggleRow("Edge droplet", Binding(get: { model.edgeDroplet }, set: { model.edgeDroplet = $0 }))
+            ToggleRow("Edge drop", Binding(get: { model.edgeDroplet }, set: { model.edgeDroplet = $0 }))
                 .disabled(!model.slidesEnabled).opacity(model.slidesEnabled ? 1 : 0.45)
             Note("Slide one finger up or down along an edge, like a slider. The pointer stays put; scrolling is untouched. Slide inward for finer control.")
         }
@@ -492,7 +492,7 @@ struct PopoverView: View {
                         }.labelsHidden()
                     }
                 }
-                ToggleRow("Corner glow", Binding(get: { model.cornerGlow }, set: { model.cornerGlow = $0 }))
+                ToggleRow("Corner swell", Binding(get: { model.cornerGlow }, set: { model.cornerGlow = $0 }))
                 ToggleRow("Show action name", Binding(get: { model.cornerAnimation }, set: { model.cornerAnimation = $0 }))
             }.disabled(!model.cornersEnabled).opacity(model.cornersEnabled ? 1 : 0.45)
             Note("With tap to click on, a single tap in a corner that has an action will not click.")

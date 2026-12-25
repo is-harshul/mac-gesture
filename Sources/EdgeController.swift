@@ -222,10 +222,9 @@ final class EdgeController {
         } else if value != nil, decision.delta != 0 {
             apply(decision)
         }
-        // A drop of light on the matching screen edge follows the finger.
-        if let control, value != nil {
-            EdgeDroplet.shared.update(left: decision.region == .left, along: decision.y,
-                                      tint: control is VolumeControl ? .systemTeal : .systemYellow)
+        // The bezel pulls in as a drop on the matching screen edge and follows the finger.
+        if control != nil, value != nil {
+            EdgeDroplet.shared.update(left: decision.region == .left, along: decision.y)
         }
     }
 
