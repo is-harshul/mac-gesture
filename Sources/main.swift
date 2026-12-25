@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 import Foundation
 import Carbon.HIToolbox
 import ServiceManagement
@@ -70,6 +71,17 @@ enum TapAction: String, CaseIterable {
     case missionControl   = "mission_control"
     case launchpad        = "launchpad"
     case spotlight        = "spotlight"
+    case appWindows       = "app_windows"
+    case showDesktop      = "show_desktop"
+    case toggleFullScreen = "toggle_full_screen"
+    case minimizeWindow   = "minimize_window"
+    case playPause        = "play_pause"
+    case nextTrack        = "next_track"
+    case previousTrack    = "previous_track"
+    case muteToggle       = "mute"
+    case lockScreen       = "lock_screen"
+    case screenshotTools  = "screenshot_tools"
+    case showEdgeMap      = "show_edge_map"
     case customShortcut   = "custom_shortcut"
 
     var displayName: String {
@@ -87,7 +99,69 @@ enum TapAction: String, CaseIterable {
         case .missionControl: return "Mission Control"
         case .launchpad:      return "Launchpad / Apps"
         case .spotlight:      return "Spotlight  (⌘Space)"
+        case .appWindows:     return "App Windows  (⌃↓)"
+        case .showDesktop:    return "Show Desktop"
+        case .toggleFullScreen: return "Toggle Full Screen  (⌃⌘F)"
+        case .minimizeWindow: return "Minimize Window  (⌘M)"
+        case .playPause:      return "Play / Pause"
+        case .nextTrack:      return "Next Track"
+        case .previousTrack:  return "Previous Track"
+        case .muteToggle:     return "Mute / Unmute"
+        case .lockScreen:     return "Lock Screen  (⌃⌘Q)"
+        case .screenshotTools: return "Screenshot  (⇧⌘5)"
+        case .showEdgeMap:    return "Show Edge Map"
         case .customShortcut: return "Custom Shortcut"
+        }
+    }
+
+    /// Short name for the edge map and the corner animation, without the shortcut.
+    var shortName: String {
+        switch self {
+        case .closeTab: return "Close Tab"
+        case .newTab: return "New Tab"
+        case .reopenTab: return "Reopen Tab"
+        case .refreshPage: return "Refresh"
+        case .copySelection: return "Copy"
+        case .pasteClipboard: return "Paste"
+        case .undo: return "Undo"
+        case .spotlight: return "Spotlight"
+        case .appWindows: return "App Windows"
+        case .toggleFullScreen: return "Full Screen"
+        case .minimizeWindow: return "Minimize"
+        case .lockScreen: return "Lock Screen"
+        case .screenshotTools: return "Screenshot"
+        case .launchpad: return "Apps"
+        default: return displayName
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .none: return "circle.slash"
+        case .middleClick: return "computermouse"
+        case .rightClick: return "contextualmenu.and.cursorarrow"
+        case .closeTab: return "xmark.square"
+        case .newTab: return "plus.square.on.square"
+        case .reopenTab: return "arrow.uturn.backward.square"
+        case .refreshPage: return "arrow.clockwise"
+        case .copySelection: return "doc.on.doc"
+        case .pasteClipboard: return "doc.on.clipboard"
+        case .undo: return "arrow.uturn.backward"
+        case .missionControl: return "rectangle.3.group"
+        case .launchpad: return "square.grid.3x3"
+        case .spotlight: return "magnifyingglass"
+        case .appWindows: return "rectangle.stack"
+        case .showDesktop: return "menubar.dock.rectangle"
+        case .toggleFullScreen: return "arrow.up.left.and.arrow.down.right"
+        case .minimizeWindow: return "minus.square"
+        case .playPause: return "playpause.fill"
+        case .nextTrack: return "forward.fill"
+        case .previousTrack: return "backward.fill"
+        case .muteToggle: return "speaker.slash.fill"
+        case .lockScreen: return "lock.fill"
+        case .screenshotTools: return "camera.viewfinder"
+        case .showEdgeMap: return "map"
+        case .customShortcut: return "command"
         }
     }
 
@@ -97,7 +171,9 @@ enum TapAction: String, CaseIterable {
         case .middleClick, .rightClick: return "Mouse"
         case .closeTab, .newTab, .reopenTab, .refreshPage: return "Browser"
         case .copySelection, .pasteClipboard, .undo: return "Edit"
-        case .missionControl, .launchpad, .spotlight: return "System"
+        case .missionControl, .launchpad, .spotlight, .lockScreen, .screenshotTools, .showEdgeMap: return "System"
+        case .appWindows, .showDesktop, .toggleFullScreen, .minimizeWindow: return "Window"
+        case .playPause, .nextTrack, .previousTrack, .muteToggle: return "Media"
         case .customShortcut: return "Custom"
         }
     }
@@ -120,6 +196,17 @@ enum TapAction: String, CaseIterable {
         case .missionControl:   openMissionControl()
         case .launchpad:        openLaunchpad()
         case .spotlight:        simulateKeyCombo(key: kVK_Space, flags: .maskCommand)
+        case .appWindows:       simulateKeyCombo(key: kVK_DownArrow, flags: [.maskControl, .maskSecondaryFn])
+        case .showDesktop:      simulateKeyCombo(key: kVK_F11, flags: .maskSecondaryFn)
+        case .toggleFullScreen: simulateKeyCombo(key: kVK_ANSI_F, flags: [.maskCommand, .maskControl])
+        case .minimizeWindow:   simulateKeyCombo(key: kVK_ANSI_M, flags: .maskCommand)
+        case .playPause:        postMediaKey(16)
+        case .nextTrack:        postMediaKey(17)
+        case .previousTrack:    postMediaKey(18)
+        case .muteToggle:       postMediaKey(7)
+        case .lockScreen:       simulateKeyCombo(key: kVK_ANSI_Q, flags: [.maskCommand, .maskControl])
+        case .screenshotTools:  simulateKeyCombo(key: kVK_ANSI_5, flags: [.maskCommand, .maskShift])
+        case .showEdgeMap:      EdgeMapHUD.shared.toggle()
         case .customShortcut:   break // handled separately with finger count context
         }
     }
@@ -215,6 +302,8 @@ func simulateMiddleClick() {
                             mouseCursorPosition: cgPoint, mouseButton: .center) else { return }
     down.setIntegerValueField(.mouseEventButtonNumber, value: 2)
     up.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+    down.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+    up.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
     down.post(tap: .cghidEventTap)
     usleep(15_000)
     up.post(tap: .cghidEventTap)
@@ -228,6 +317,8 @@ func simulateRightClick() {
                               mouseCursorPosition: cgPoint, mouseButton: .right),
           let up = CGEvent(mouseEventSource: nil, mouseType: .rightMouseUp,
                             mouseCursorPosition: cgPoint, mouseButton: .right) else { return }
+    down.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+    up.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
     down.post(tap: .cghidEventTap)
     usleep(15_000)
     up.post(tap: .cghidEventTap)
@@ -245,6 +336,22 @@ func simulateKeyCombo(key: Int, flags: CGEventFlags) {
     usleep(15_000)
     keyUp.post(tap: .cghidEventTap)
     if debugMode { print("⌨️ Key combo executed") }
+}
+
+/// A media key (IOKit NX_KEYTYPE: 7 mute, 16 play, 17 next, 18 previous), as the
+/// keyboard sends it, so macOS routes it and shows its own indicator.
+func postMediaKey(_ code: Int) {
+    var events: [CGEvent] = []
+    for state in [0xA, 0xB] {
+        guard let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                             modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)), timestamp: 0,
+                                             windowNumber: 0, context: nil, subtype: 8,
+                                             data1: (code << 16) | (state << 8), data2: -1)?.cgEvent else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: kSyntheticEventMarker)
+        events.append(event)
+    }
+    // Both made before either is posted: a key is never left held down.
+    for event in events { event.post(tap: .cghidEventTap) }
 }
 
 func openMissionControl() {
@@ -315,6 +422,8 @@ let kMaxMovement = "maxMovement"
 let kPalmRejection = "palmRejection"
 let kIgnoreWhileTyping = "ignoreWhileTyping"
 let kHapticStyle = "hapticStyle"
+let kEdgeSlidesEnabled = "edgeSlidesEnabled"
+let kCornerTapsEnabled = "cornerTapsEnabled"
 
 func loadPreferences() {
     if let s = defaults.string(forKey: gesture3.prefKey), let a = TapAction(rawValue: s) { gesture3.action = a }
@@ -327,6 +436,16 @@ func loadPreferences() {
     if defaults.object(forKey: kIgnoreWhileTyping) != nil { ignoreWhileTyping = defaults.bool(forKey: kIgnoreWhileTyping) }
     hapticStyle = defaults.string(forKey: kHapticStyle).flatMap(HapticStyle.init(rawValue:)) ?? .standard
     pipeline.palmRejection = palmRejectionEnabled
+
+    let edges = EdgeController.shared
+    edges.slidesEnabled = defaults.bool(forKey: kEdgeSlidesEnabled)
+    edges.cornersEnabled = defaults.bool(forKey: kCornerTapsEnabled)
+    edges.leftEdge = defaults.string(forKey: "edge_left").flatMap(EdgeControlKind.init(rawValue:)) ?? .brightness
+    edges.rightEdge = defaults.string(forKey: "edge_right").flatMap(EdgeControlKind.init(rawValue:)) ?? .volume
+    for corner in Corner.allCases {
+        let action = defaults.string(forKey: "corner_\(corner.rawValue)").flatMap(TapAction.init(rawValue:)) ?? .none
+        edges.cornerActions[corner] = action == .customShortcut ? TapAction.none : action
+    }
 
     // Load custom shortcuts
     for fc in [3, 4, 5] {
@@ -360,6 +479,15 @@ func savePreferences() {
     defaults.set(ignoreWhileTyping, forKey: kIgnoreWhileTyping)
     defaults.set(hapticStyle.rawValue, forKey: kHapticStyle)
 
+    let edges = EdgeController.shared
+    defaults.set(edges.slidesEnabled, forKey: kEdgeSlidesEnabled)
+    defaults.set(edges.cornersEnabled, forKey: kCornerTapsEnabled)
+    defaults.set(edges.leftEdge.rawValue, forKey: "edge_left")
+    defaults.set(edges.rightEdge.rawValue, forKey: "edge_right")
+    for corner in Corner.allCases {
+        defaults.set((edges.cornerActions[corner] ?? .none).rawValue, forKey: "corner_\(corner.rawValue)")
+    }
+
     // Save custom shortcuts
     for fc in [3, 4, 5] {
         let cs = customShortcutFor(fingerCount: fc)
@@ -372,14 +500,27 @@ func savePreferences() {
 // MARK: - Multitouch Callback
 // ============================================================================
 
+let frameInbox = FrameInbox()
+
 // Runs on the multitouch thread: parse only, then hand off to the main thread.
-let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, timestamp, _ in
+// Frames are stamped with the uptime they arrived at, as Kinara does: the device's own
+// timestamp runs on a different clock (it counts sleep), so comparing it with key
+// presses or the current uptime silently disabled the typing cooldown and the stale check.
+let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, _, _ in
+    let receivedAt = ProcessInfo.processInfo.systemUptime
     let contacts = parseContacts(UnsafeRawPointer(touchData), count: Int(numTouches))
-    DispatchQueue.main.async {
+    if frameInbox.enqueue(TouchFrame(contacts: contacts, timestamp: receivedAt, device: device)) {
+        DispatchQueue.main.async { drainTouchFrames() }
+    }
+}
+
+/// Main thread. Applies every frame received so far; safe to call at any time.
+func drainTouchFrames() {
+    for frame in frameInbox.takeBatch() {
         // Frames queued before a restart can arrive after it; ignore stopped devices.
-        guard registeredDevices.contains(where: { $0 == device }) else { return }
+        guard let device = frame.device, registeredDevices.contains(where: { $0 == device }) else { continue }
         lastTouchedDevice = device
-        handleTouchFrame(contacts: contacts, timestamp: timestamp)
+        handleTouchFrame(contacts: frame.contacts, timestamp: frame.timestamp)
     }
 }
 
@@ -427,13 +568,22 @@ func handleTouchFrame(contacts: [TouchContact]?, timestamp: Double) {
         if let why = out.cancelled { print("⚠️ Gesture cancelled: \(why)") }
     }
 
+    let edges = EdgeController.shared
+    if edges.isActive {
+        let fingers = out.cancelled == nil ? out.fingers : nil
+        edges.handle(fingers: fingers, timestamp: timestamp)
+        // A cancelled lift still ends the touch, so the next one starts fresh.
+        if fingers == nil, contacts?.isEmpty == true { edges.handle(fingers: [], timestamp: timestamp) }
+    }
+
     guard let verdict = out.verdict else { return }
     switch verdict {
     case .tap(let fingers):
         let action = gestureConfig(for: fingers)?.action ?? .none
         if debugMode { print("✅ \(fingers)-FINGER TAP! → \(action.displayName)") }
         gestureDidFire(fingers: fingers)
-        executeGestureAction(action: action, fingerCount: fingers)
+        // Frames can be drained inside an event tap callback; actions post events and pause.
+        DispatchQueue.main.async { executeGestureAction(action: action, fingerCount: fingers) }
     case .rejected(let fingers, let reason, let duration, let travel):
         if debugMode {
             print("❌ Rejected \(fingers)F: \(String(format: "%.0f", duration * 1000))ms, moved \(String(format: "%.4f", travel)) — \(reason.rawValue)")
@@ -482,6 +632,8 @@ private var restartGeneration = 0
 
 func restartMonitoring() {
     pipeline.cancel()
+    frameInbox.clear()
+    EdgeController.shared.reset()
     HapticOutput.forgetActuators()
     lastTouchedDevice = nil
     stopMultitouchMonitoring()
@@ -566,11 +718,27 @@ func openAccessibilitySettings() {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
 }
 
+/// A rebuilt or updated app keeps its old Accessibility entry, which then looks
+/// switched on but no longer applies. Clears this app's own entry (no other app's)
+/// so macOS asks again for the current build, then opens the settings pane.
+func requestAccessibilityFresh() {
+    guard !isAccessibilityGranted() else { return }
+    if let bundleID = Bundle.main.bundleIdentifier {
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        reset.arguments = ["reset", "Accessibility", bundleID]
+        try? reset.run()
+        reset.waitUntilExit()
+    }
+    _ = checkAccessibilityWithPrompt()
+    openAccessibilitySettings()
+}
+
 // ============================================================================
 // MARK: - External Links
 // ============================================================================
 
-private let kBuyMeACoffeeURL = "https://www.buymeacoffee.com/is.harshul"
+let kBuyMeACoffeeURL = "https://www.buymeacoffee.com/is.harshul"
 
 // ============================================================================
 // MARK: - Login Item Management
@@ -583,6 +751,12 @@ func setupLoginItem() {
         
         switch status {
         case .notRegistered:
+            // Open at login is on by default once; after that, turning it off sticks.
+            guard !defaults.bool(forKey: "loginItemDefaultApplied") else {
+                print("ℹ️  Login item off (user choice)")
+                return
+            }
+            defaults.set(true, forKey: "loginItemDefaultApplied")
             do {
                 try service.register()
                 print("✅ Login item registered successfully")
@@ -590,6 +764,7 @@ func setupLoginItem() {
                 print("⚠️  Failed to register login item: \(error.localizedDescription)")
             }
         case .enabled:
+            defaults.set(true, forKey: "loginItemDefaultApplied")
             print("✅ Login item already enabled")
         case .requiresApproval:
             print("⚠️  Login item requires user approval in System Settings")
@@ -632,561 +807,55 @@ func setLoginItem(_ enabled: Bool) {
 }
 
 // ============================================================================
-// MARK: - Popover Content ViewController
-// ============================================================================
-
-class GesturePopoverVC: NSViewController {
-    let W: CGFloat = 300
-    let padH: CGFloat = 12 // horizontal padding (left & right)
-    let padVTop: CGFloat = 4 // padding above header
-    let padVBottom: CGFloat = 8 // padding below footer
-    var tabControl: NSSegmentedControl!
-    var actionContainer: NSView!
-    var actionButtons: [NSButton] = []
-    var selectedTab = 0  // 0=3F, 1=4F, 2=5F — default to 3F (primary default gesture)
-    var shortcutRecorderBtn: NSButton?
-    var keyMonitor: Any?
-    var isRecording = false
-
-    weak var appDelegate: AppDelegate?
-
-    override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 100))
-        view.wantsLayer = true
-        rebuildUI()
-    }
-
-    func rebuildUI() {
-        view.subviews.forEach { $0.removeFromSuperview() }
-        actionButtons.removeAll()
-
-        // Reset view frame to prevent stale geometry from previous popover showing
-        view.frame = NSRect(x: 0, y: 0, width: W, height: 100)
-
-        let innerW = W - padH * 2
-        var y: CGFloat = padVBottom
-
-        // ── BUY ME A COFFEE ──
-        let coffeeBtn = makeLink("☕ Buy me a coffee", action: #selector(openBuyMeACoffee))
-        coffeeBtn.target = self
-        coffeeBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(coffeeBtn)
-        y += 22
-
-        // ── QUIT + VERSION ──
-        let quitBtn = makeLink("Quit MacGesture", action: #selector(appDelegate?.doQuit), color: NSColor(red: 227/255.0, green: 34/255.0, blue: 39/255.0, alpha: 1.0))
-        quitBtn.target = appDelegate
-        quitBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(quitBtn)
-
-        let versionStr = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.1"
-        let vLabel = NSTextField(labelWithString: "v\(versionStr)")
-        vLabel.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
-        vLabel.textColor = .tertiaryLabelColor
-        vLabel.sizeToFit()
-        vLabel.frame.origin = CGPoint(x: W - padH - vLabel.frame.width, y: y + 1)
-        view.addSubview(vLabel)
-        y += 24
-
-        sep(&y)
-
-        // ── TOOLS ──
-        let debugBtn = makeCheckbox("Debug Logging", checked: debugMode, action: #selector(appDelegate?.toggleDebug))
-        debugBtn.target = appDelegate
-        debugBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(debugBtn)
-        y += 22
-
-        let palmBtn = makeCheckbox("Palm Rejection", checked: palmRejectionEnabled, action: #selector(appDelegate?.togglePalmRejection))
-        palmBtn.target = appDelegate
-        palmBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(palmBtn)
-        y += 22
-
-        let typingBtn = makeCheckbox("Ignore Taps While Typing", checked: ignoreWhileTyping, action: #selector(appDelegate?.toggleIgnoreWhileTyping))
-        typingBtn.target = appDelegate
-        typingBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(typingBtn)
-        y += 22
-
-        // Open at Login toggle (macOS 13.0+)
-        if #available(macOS 13.0, *) {
-            let loginBtn = makeCheckbox("Open at Login", checked: isLoginItemEnabled(), action: #selector(appDelegate?.toggleLoginItem))
-            loginBtn.target = appDelegate
-            loginBtn.frame.origin = CGPoint(x: padH, y: y)
-            view.addSubview(loginBtn)
-            y += 22
-        }
-
-        let restartBtn = makeLink("Restart Touch Detection", action: #selector(appDelegate?.doRestart))
-        restartBtn.target = appDelegate
-        restartBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(restartBtn)
-        y += 22
-
-        let testBtn = makeLink("Test Current Tab Action (2s)", action: #selector(doTest))
-        testBtn.target = self
-        testBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(testBtn)
-        y += 24
-
-        sep(&y)
-
-        // ── GENERAL SETTINGS ──
-        sectionHeader("GENERAL", at: &y)
-
-        // Movement tolerance
-        label("Movement Tolerance", at: &y)
-        let movPopup = NSPopUpButton(frame: NSRect(x: padH, y: y, width: innerW, height: 24), pullsDown: false)
-        movPopup.font = .systemFont(ofSize: 11); movPopup.controlSize = .small
-        let tolerances: [(String, Float)] = [
-            ("Strict (1.5mm)", 0.015), ("Default (3mm)", 0.03),
-            ("Loose (5mm)", 0.05), ("Very Loose (8mm)", 0.08), ("Disabled", 1.0)
-        ]
-        for (i, (lbl, val)) in tolerances.enumerated() {
-            movPopup.addItem(withTitle: lbl)
-            movPopup.item(at: i)?.representedObject = val
-            if abs(val - maxMovement) < 0.001 { movPopup.selectItem(at: i) }
-        }
-        movPopup.target = appDelegate; movPopup.action = #selector(appDelegate?.movementChanged(_:))
-        view.addSubview(movPopup)
-        y += 28
-
-        // Tap duration
-        label("Tap Duration (max)", at: &y)
-        let durPopup = NSPopUpButton(frame: NSRect(x: padH, y: y, width: innerW, height: 24), pullsDown: false)
-        durPopup.font = .systemFont(ofSize: 11); durPopup.controlSize = .small
-        let durations: [(String, TimeInterval)] = [
-            ("80ms (very fast)", 0.08), ("100ms (fast)", 0.10),
-            ("120ms (default)", 0.12), ("150ms (comfortable)", 0.15),
-            ("200ms (relaxed)", 0.20), ("250ms (generous)", 0.25),
-            ("350ms (very generous)", 0.35)
-        ]
-        for (i, (lbl, val)) in durations.enumerated() {
-            durPopup.addItem(withTitle: lbl)
-            durPopup.item(at: i)?.representedObject = val
-            if abs(val - tapThreshold) < 0.001 { durPopup.selectItem(at: i) }
-        }
-        durPopup.target = appDelegate; durPopup.action = #selector(appDelegate?.durationChanged(_:))
-        view.addSubview(durPopup)
-        y += 28
-
-        // Haptic feedback
-        label("Haptic Feedback", at: &y)
-        let hapticPopup = NSPopUpButton(frame: NSRect(x: padH, y: y, width: innerW, height: 24), pullsDown: false)
-        hapticPopup.font = .systemFont(ofSize: 11); hapticPopup.controlSize = .small
-        for (i, style) in HapticStyle.allCases.enumerated() {
-            hapticPopup.addItem(withTitle: style.label)
-            hapticPopup.item(at: i)?.representedObject = style.rawValue
-            if style == hapticStyle { hapticPopup.selectItem(at: i) }
-        }
-        hapticPopup.target = appDelegate; hapticPopup.action = #selector(appDelegate?.hapticChanged(_:))
-        view.addSubview(hapticPopup)
-        y += 28
-
-        sep(&y)
-
-        // ── ACTION LIST (for selected tab) ──
-        actionContainer = NSView(frame: NSRect(x: 0, y: y, width: W, height: 0))
-        view.addSubview(actionContainer)
-        buildActionList()
-        y += actionContainer.frame.height
-
-        sep(&y)
-
-        // ── TAB CONTROL ──
-        tabControl = NSSegmentedControl(labels: ["3F", "4F", "5F"], trackingMode: .selectOne,
-                                         target: self, action: #selector(tabChanged))
-        tabControl.selectedSegment = selectedTab
-        tabControl.segmentStyle = .texturedRounded
-        tabControl.frame = NSRect(x: padH, y: y, width: innerW, height: 26)
-        let segmentWidth = innerW / 3
-        for i in 0..<3 { tabControl.setWidth(segmentWidth, forSegment: i) }
-        view.addSubview(tabControl)
-        updateTabAppearance()
-        y += 30
-
-        sep(&y)
-
-        // ── ENABLED TOGGLE ──
-        let enableBtn = makeCheckbox("Enabled", checked: isEnabled, action: #selector(appDelegate?.toggleEnabled))
-        enableBtn.target = appDelegate
-        enableBtn.font = .systemFont(ofSize: 12, weight: .medium)
-        enableBtn.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(enableBtn)
-        y += 24
-
-        sep(&y)
-
-        // ── ACCESSIBILITY STATUS ──
-        let granted = isAccessibilityGranted()
-        let accessBg = NSView(frame: NSRect(x: padH, y: y, width: innerW, height: 28))
-        accessBg.wantsLayer = true
-        accessBg.layer?.cornerRadius = 6
-        let softGreen = NSColor(red: 0.53, green: 0.92, blue: 0.45, alpha: 0.95)
-        let softAmber = NSColor(red: 0.72, green: 0.62, blue: 0.20, alpha: 0.95)
-        accessBg.layer?.backgroundColor = granted
-            ? softGreen.withAlphaComponent(0.1).cgColor
-            : softAmber.withAlphaComponent(0.1).cgColor
-        view.addSubview(accessBg)
-
-        let dotColor: NSColor = granted ? softGreen : softAmber
-        let dotLabel = NSTextField(labelWithString: "●")
-        dotLabel.font = .systemFont(ofSize: 10)
-        dotLabel.textColor = dotColor
-        dotLabel.sizeToFit()
-        dotLabel.frame.origin = CGPoint(x: padH + 8, y: y + 7)
-        view.addSubview(dotLabel)
-
-        let statusText = granted ? "Accessibility: Granted" : "Accessibility: Not Granted"
-        let statusLabel = NSTextField(labelWithString: statusText)
-        statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        statusLabel.textColor = granted ? softGreen : softAmber
-        statusLabel.sizeToFit()
-        statusLabel.frame.origin = CGPoint(x: padH + 22, y: y + 6)
-        view.addSubview(statusLabel)
-
-        if !granted {
-            let grantBtn = makeLink("Grant →", action: #selector(openAccessSettings), color: softAmber)
-            grantBtn.target = self
-            grantBtn.font = .systemFont(ofSize: 11, weight: .medium)
-            grantBtn.sizeToFit()
-            grantBtn.frame.origin = CGPoint(x: W - padH - grantBtn.frame.width - 6, y: y + 5)
-            view.addSubview(grantBtn)
-        }
-        y += 30
-
-        // ── HEADER ──
-        let header = NSTextField(labelWithString: "MacGesture")
-        header.font = .boldSystemFont(ofSize: 15)
-        header.textColor = .labelColor
-        header.sizeToFit()
-        header.frame.origin = CGPoint(x: padH, y: y - 4)
-        view.addSubview(header)
-
-        let summaryText = gesturesSummaryShort()
-        let summary = NSTextField(labelWithString: summaryText)
-        summary.font = .systemFont(ofSize: 9)
-        summary.textColor = .tertiaryLabelColor
-        summary.sizeToFit()
-        summary.frame.origin = CGPoint(x: W - padH - summary.frame.width, y: y + 2)
-        view.addSubview(summary)
-        y += 22 + padVTop
-
-        // Final — set both the view frame and preferredContentSize so the
-        // popover sizes correctly on every open, not just the first time.
-        let finalSize = NSSize(width: W, height: y)
-        view.frame = NSRect(origin: .zero, size: finalSize)
-        preferredContentSize = finalSize
-    }
-
-    func buildActionList() {
-        actionContainer.subviews.forEach { $0.removeFromSuperview() }
-        actionButtons.removeAll()
-        stopRecording()
-
-        let gesture = currentGesture()
-        var y: CGFloat = 4
-
-        // Disabled option
-        let offBtn = makeRadio("Disabled (Off)", selected: gesture.action == .none, tag: -1)
-        offBtn.frame.origin = CGPoint(x: padH + 4, y: y)
-        actionContainer.addSubview(offBtn)
-        actionButtons.append(offBtn)
-        y += 20
-
-        for category in ["Mouse", "Browser", "Edit", "System"] {
-            let actions = selectableActions.filter { $0.category == category }
-            if actions.isEmpty { continue }
-
-            let catLabel = NSTextField(labelWithString: category.uppercased())
-            catLabel.font = .systemFont(ofSize: 9, weight: .semibold)
-            catLabel.textColor = .tertiaryLabelColor
-            catLabel.sizeToFit()
-            catLabel.frame.origin = CGPoint(x: padH + 4, y: y + 2)
-            actionContainer.addSubview(catLabel)
-            y += 16
-
-            for act in actions {
-                let tag = TapAction.allCases.firstIndex(of: act) ?? 0
-                let btn = makeRadio(act.displayName, selected: act == gesture.action, tag: tag)
-                btn.frame.origin = CGPoint(x: padH + 16, y: y)
-                actionContainer.addSubview(btn)
-                actionButtons.append(btn)
-                y += 20
-            }
-            y += 2
-        }
-
-        // ── CUSTOM SHORTCUT ──
-        let customCatLabel = NSTextField(labelWithString: "CUSTOM")
-        customCatLabel.font = .systemFont(ofSize: 9, weight: .semibold)
-        customCatLabel.textColor = .tertiaryLabelColor
-        customCatLabel.sizeToFit()
-        customCatLabel.frame.origin = CGPoint(x: padH + 4, y: y + 2)
-        actionContainer.addSubview(customCatLabel)
-        y += 16
-
-        let customTag = TapAction.allCases.firstIndex(of: .customShortcut) ?? 0
-        let customBtn = makeRadio("Custom Keyboard Shortcut", selected: gesture.action == .customShortcut, tag: customTag)
-        customBtn.frame.origin = CGPoint(x: padH + 16, y: y)
-        actionContainer.addSubview(customBtn)
-        actionButtons.append(customBtn)
-        y += 22
-
-        // Shortcut recorder button
-        let cs = customShortcutFor(fingerCount: gesture.fingerCount)
-        let recorderTitle = cs.isEmpty ? "Click to record shortcut..." : cs.displayString
-        let recorder = NSButton(title: recorderTitle, target: self, action: #selector(startRecordingShortcut))
-        recorder.bezelStyle = .recessed
-        recorder.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-        recorder.frame = NSRect(x: padH + 28, y: y, width: W - padH * 2 - 28, height: 26)
-        recorder.isEnabled = (gesture.action == .customShortcut)
-        recorder.alphaValue = (gesture.action == .customShortcut) ? 1.0 : 0.4
-        actionContainer.addSubview(recorder)
-        shortcutRecorderBtn = recorder
-        y += 28
-
-        y += 4
-        actionContainer.frame.size.height = y
-    }
-
-    func currentGesture() -> GestureConfig {
-        switch selectedTab {
-        case 0: return gesture3
-        case 2: return gesture5
-        default: return gesture4
-        }
-    }
-
-    func updateTabAppearance() {
-        let gestures = [gesture3, gesture4, gesture5]
-        for (i, g) in gestures.enumerated() {
-            let label = "\(g.fingerCount)F" + (g.action.isEnabled ? " ●" : "")
-            tabControl.setLabel(label, forSegment: i)
-        }
-    }
-
-    func gesturesSummaryShort() -> String {
-        var parts: [String] = []
-        if gesture3.action.isEnabled { parts.append("3F") }
-        if gesture4.action.isEnabled { parts.append("4F") }
-        if gesture5.action.isEnabled { parts.append("5F") }
-        return parts.isEmpty ? "none active" : parts.joined(separator: " · ") + " active"
-    }
-
-    // MARK: - Actions
-
-    @objc func tabChanged() {
-        selectedTab = tabControl.selectedSegment
-        // Only rebuild action list and tab labels — avoids full UI rebuild and layout shift
-        buildActionList()
-        updateTabAppearance()
-    }
-
-    @objc func actionSelected(_ sender: NSButton) {
-        let tag = sender.tag
-        let action: TapAction
-        if tag == -1 {
-            action = .none
-        } else {
-            let allCases = TapAction.allCases
-            guard tag >= 0 && tag < allCases.count else { return }
-            action = allCases[tag]
-        }
-
-        switch selectedTab {
-        case 0: gesture3.action = action
-        case 2: gesture5.action = action
-        default: gesture4.action = action
-        }
-
-        savePreferences()
-        appDelegate?.updateIcon()
-        print("🔧 \(currentGesture().fingerCount)-finger → \(action.displayName)")
-
-        let gesture = currentGesture()
-        for btn in actionButtons {
-            if btn.tag == -1 {
-                btn.state = gesture.action == .none ? .on : .off
-            } else {
-                let allCases = TapAction.allCases
-                if btn.tag < allCases.count {
-                    btn.state = allCases[btn.tag] == gesture.action ? .on : .off
-                }
-            }
-        }
-
-        // Enable/disable shortcut recorder based on selection
-        let isCustom = (action == .customShortcut)
-        shortcutRecorderBtn?.isEnabled = isCustom
-        shortcutRecorderBtn?.alphaValue = isCustom ? 1.0 : 0.4
-        if !isCustom { stopRecording() }
-
-        updateTabAppearance()
-    }
-
-    @objc func startRecordingShortcut() {
-        guard !isRecording else { return }
-        isRecording = true
-        shortcutRecorderBtn?.title = "Press a key combo..."
-        shortcutRecorderBtn?.contentTintColor = .systemOrange
-
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard let self = self else { return event }
-            let keyCode = Int(event.keyCode)
-            // Convert NSEvent modifier flags to CGEventFlags
-            var cgFlags: UInt64 = 0
-            if event.modifierFlags.contains(.command)  { cgFlags |= CGEventFlags.maskCommand.rawValue }
-            if event.modifierFlags.contains(.shift)    { cgFlags |= CGEventFlags.maskShift.rawValue }
-            if event.modifierFlags.contains(.option)   { cgFlags |= CGEventFlags.maskAlternate.rawValue }
-            if event.modifierFlags.contains(.control)  { cgFlags |= CGEventFlags.maskControl.rawValue }
-
-            let cs = CustomShortcut(keyCode: keyCode, modifiers: cgFlags)
-            let fingerCount = self.currentGesture().fingerCount
-            switch fingerCount {
-            case 3: customShortcut3 = cs
-            case 4: customShortcut4 = cs
-            case 5: customShortcut5 = cs
-            default: break
-            }
-            savePreferences()
-
-            self.shortcutRecorderBtn?.title = cs.displayString
-            self.shortcutRecorderBtn?.contentTintColor = nil
-            self.stopRecording()
-            print("🔧 Custom shortcut for \(fingerCount)F → \(cs.displayString)")
-            return nil // consume the event
-        }
-    }
-
-    func stopRecording() {
-        if let monitor = keyMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyMonitor = nil
-        }
-        isRecording = false
-    }
-
-    @objc func doTest() {
-        let gesture = currentGesture()
-        let action = gesture.action
-        guard action.isEnabled else {
-            print("🧪 No action configured for \(gesture.fingerCount)-finger tap")
-            return
-        }
-        let fingerCount = gesture.fingerCount
-        let displayName = action == .customShortcut
-            ? customShortcutFor(fingerCount: fingerCount).displayString
-            : action.displayName
-        print("🧪 Testing '\(displayName)' in 2s...")
-        appDelegate?.popover.performClose(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            executeGestureAction(action: action, fingerCount: fingerCount)
-            print("🧪 Done!")
-        }
-    }
-
-    @objc func openAccessSettings() {
-        openAccessibilitySettings()
-    }
-
-    @objc func openBuyMeACoffee() {
-        guard let url = URL(string: kBuyMeACoffeeURL) else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    // MARK: - UI Helpers
-
-    func makeRadio(_ title: String, selected: Bool, tag: Int) -> NSButton {
-        let btn = NSButton(radioButtonWithTitle: title, target: self, action: #selector(actionSelected(_:)))
-        btn.font = .systemFont(ofSize: 11)
-        btn.state = selected ? .on : .off
-        btn.tag = tag
-        btn.sizeToFit()
-        return btn
-    }
-
-    func makeCheckbox(_ title: String, checked: Bool, action: Selector) -> NSButton {
-        let btn = NSButton(checkboxWithTitle: title, target: nil, action: action)
-        btn.font = .systemFont(ofSize: 12)
-        btn.state = checked ? .on : .off
-        btn.sizeToFit()
-        return btn
-    }
-
-    func makeLink(_ title: String, action: Selector, color: NSColor = .systemBlue) -> NSButton {
-        let btn = NSButton(title: title, target: nil, action: action)
-        btn.isBordered = false
-        btn.font = .systemFont(ofSize: 11)
-        btn.contentTintColor = color
-        btn.sizeToFit()
-        return btn
-    }
-
-    func sep(_ y: inout CGFloat) {
-        let s = NSBox(frame: NSRect(x: padH, y: y, width: W - padH * 2, height: 1))
-        s.boxType = .separator
-        view.addSubview(s)
-        y += 8
-    }
-
-    func sectionHeader(_ text: String, at y: inout CGFloat) {
-        let l = NSTextField(labelWithString: text)
-        l.font = .systemFont(ofSize: 10, weight: .semibold)
-        l.textColor = .tertiaryLabelColor
-        l.sizeToFit()
-        l.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(l)
-        y += 16
-    }
-
-    func label(_ text: String, at y: inout CGFloat) {
-        let l = NSTextField(labelWithString: text)
-        l.font = .systemFont(ofSize: 11)
-        l.textColor = .secondaryLabelColor
-        l.sizeToFit()
-        l.frame.origin = CGPoint(x: padH, y: y)
-        view.addSubview(l)
-        y += 16
-    }
-}
-
-// ============================================================================
 // MARK: - AppDelegate
 // ============================================================================
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var statusItem: NSStatusItem!
     var popover = NSPopover()
-    var popoverVC: GesturePopoverVC!
+    /// Closes the popover on a click in another app. .transient alone misses these
+    /// while an accessory app isn't frontmost, which macOS 14+ often refuses to make it.
+    var outsideClickMonitor: Any?
+    var popoverHost: NSHostingController<PopoverView>!
     var accessibilityTimer: Timer?
     var keyMonitor: Any?
+    var accessibilityWasGranted = false
+
+    /// Typing cooldown: global monitors run on the main thread. Skip the app's own synthetic keys.
+    /// A global key monitor created before Accessibility was granted never receives
+    /// events, so this is called again when access arrives.
+    func installKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == kSyntheticEventMarker { return }
+            pipeline.keyDown(at: event.timestamp)
+            EdgeController.shared.keyDown(at: event.timestamp)
+        }
+    }
+
+    func accessibilityCheck() {
+        let granted = isAccessibilityGranted()
+        if granted != accessibilityWasGranted {
+            accessibilityWasGranted = granted
+            print(granted ? "✅ Accessibility granted" : "⚠️ Accessibility removed")
+            if granted { installKeyMonitor() }
+            PopoverModel.shared.refresh()
+        }
+        if registeredDevices.isEmpty {
+            if debugMode { print("🔁 No trackpad running, retrying") }
+            restartMonitoring()
+        }
+        EdgeController.shared.settingsChanged()
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         print("========================================")
-        print("  MacGesture v3.1")
+        print("  MacGesture v\(version)")
         print("========================================")
 
         loadPreferences()
-        
-        // Enable login item by default (macOS 13.0+)
         setupLoginItem()
-
-        // Check accessibility (with prompt on first launch)
-        let granted = checkAccessibilityWithPrompt()
-        print(granted ? "✅ Accessibility: GRANTED" : "⚠️  Accessibility: NOT YET GRANTED")
-        if !granted {
-            let a = NSAlert()
-            a.messageText = "Accessibility Permission Required"
-            a.informativeText = "MacGesture needs Accessibility permission to detect trackpad gestures and simulate actions.\n\nAfter every rebuild, you may need to toggle the permission OFF and ON again in System Settings.\n\nSystem Settings → Privacy & Security → Accessibility"
-            a.alertStyle = .warning
-            a.addButton(withTitle: "Open System Settings")
-            a.addButton(withTitle: "Continue")
-            if a.runModal() == .alertFirstButtonReturn {
-                openAccessibilitySettings()
-            }
-        }
 
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -1194,23 +863,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             print("💤 Woke from sleep, restarting touch detection")
             restartMonitoring()
         }
-
-        setupStatusBar()
-        if startMultitouchMonitoring() == 0 { print("❌ No multitouch devices found") }
-
-        // Typing cooldown: global monitors run on the main thread. Skip the app's own synthetic keys.
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == kSyntheticEventMarker { return }
-            pipeline.keyDown(at: event.timestamp)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { _ in
+            EdgeController.shared.reset()
         }
 
-        // Periodic accessibility re-check (every 5s) — auto-restart monitoring when granted
-        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
-            let nowGranted = isAccessibilityGranted()
-            if nowGranted && registeredDevices.isEmpty {
-                print("✅ Accessibility just granted — starting touch monitoring")
-                startMultitouchMonitoring()
+        // The menu bar icon and touch detection come up first: reading the trackpad
+        // needs no permission, and nothing here may wait on a dialog.
+        setupStatusBar()
+        if startMultitouchMonitoring() == 0 {
+            print("❌ No multitouch devices found, retrying")
+            restartMonitoring()
+        }
+        DeviceWatcher.shared.start()
+
+        // Shows the system's own prompt once if access is missing; never blocks.
+        let granted = checkAccessibilityWithPrompt()
+        accessibilityWasGranted = granted
+        print(granted ? "✅ Accessibility: GRANTED" : "⚠️  Accessibility: NOT YET GRANTED (actions and edge controls wait for it)")
+        installKeyMonitor()
+        EdgeController.shared.settingsChanged()
+        if !granted {
+            // Point at the status and the button that fixes it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, !isAccessibilityGranted(), !self.popover.isShown else { return }
+                self.togglePopover()
             }
+        }
+
+        // Periodic re-check (every 5s): picks up a newly granted or revoked permission.
+        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            self?.accessibilityCheck()
         }
 
         print("")
@@ -1232,11 +916,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateIcon()
 
-        popoverVC = GesturePopoverVC()
-        popoverVC.appDelegate = self
-        popover.contentViewController = popoverVC
+        popoverHost = NSHostingController(rootView: PopoverView())
+        if #available(macOS 13.0, *) { popoverHost.sizingOptions = .preferredContentSize }
+        popover.contentViewController = popoverHost
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
+        // macOS 12 has no automatic sizing: follow the content when sections open or close.
+        PopoverModel.shared.onResize = { [weak self] in
+            guard let self, #unavailable(macOS 13.0) else { return }
+            self.popover.contentSize = self.popoverHost.view.fittingSize
+        }
+        // While a section unfolds the content steps its own height every frame;
+        // the popover's animation would chase each step and lag behind.
+        PopoverModel.shared.onRevealing = { [weak self] revealing in
+            self?.popover.animates = !revealing
+        }
 
         if let button = statusItem.button {
             button.action = #selector(togglePopover)
@@ -1255,6 +950,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     : g.action.displayName
                 active.append("\(fc)F→\(name)")
             }
+            let edges = EdgeController.shared
+            if edges.slidesEnabled { active.append("edges") }
+            if edges.cornersEnabled { active.append("corners") }
             statusItem.button?.toolTip = active.isEmpty
                 ? "MacGesture — No gestures configured"
                 : "MacGesture — \(active.joined(separator: ", "))"
@@ -1269,81 +967,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            // Rebuild UI first, then assign a fresh VC so the popover
-            // picks up the new preferredContentSize cleanly every time.
-            popoverVC = GesturePopoverVC()
-            popoverVC.appDelegate = self
-            popover.contentViewController = popoverVC
-            popover.contentSize = popoverVC.preferredContentSize
+            PopoverModel.shared.refresh()
+            popover.contentSize = popoverHost.view.fittingSize
             if let button = statusItem.button {
                 popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
                 // Activate the app so the popover's window becomes key,
                 // which allows .transient behavior to dismiss on outside click.
                 NSApp.activate(ignoringOtherApps: true)
                 popover.contentViewController?.view.window?.makeKey()
+                watchOutsideClicks()
             }
         }
     }
 
-    // MARK: - Actions from Popover
-
-    @objc func toggleEnabled(_ sender: NSButton) {
-        isEnabled = (sender.state == .on)
-        pipeline.cancel()
-        updateIcon()
-        savePreferences()
+    private func watchOutsideClicks() {
+        guard outsideClickMonitor == nil else { return }
+        // Global monitors only see events bound for other apps, so clicks inside
+        // the popover, and on the menu bar icon that toggles it, never land here.
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            guard let self, self.popover.isShown else { return }
+            self.popover.performClose(nil)
+        }
     }
 
-    @objc func toggleDebug(_ sender: NSButton) {
-        debugMode = (sender.state == .on)
-        if debugMode { print("🔍 Debug ON — tap the trackpad to see events") }
-    }
-    
-    @objc func togglePalmRejection(_ sender: NSButton) {
-        palmRejectionEnabled = (sender.state == .on)
-        pipeline.palmRejection = palmRejectionEnabled
-        savePreferences()
-    }
-
-    @objc func toggleIgnoreWhileTyping(_ sender: NSButton) {
-        ignoreWhileTyping = (sender.state == .on)
-        savePreferences()
-    }
-
-    @objc func toggleLoginItem(_ sender: NSButton) {
-        let enabled = (sender.state == .on)
-        setLoginItem(enabled)
-    }
-
-    @objc func durationChanged(_ sender: NSPopUpButton) {
-        guard let val = sender.selectedItem?.representedObject as? TimeInterval else { return }
-        tapThreshold = val
-        savePreferences()
-        print("⏱️ Tap duration → \(Int(val * 1000))ms")
-    }
-
-    @objc func hapticChanged(_ sender: NSPopUpButton) {
-        guard let raw = sender.selectedItem?.representedObject as? String,
-              let style = HapticStyle(rawValue: raw) else { return }
-        hapticStyle = style
-        savePreferences()
-        HapticOutput.play(hapticStyle)
-    }
-
-    @objc func movementChanged(_ sender: NSPopUpButton) {
-        guard let val = sender.selectedItem?.representedObject as? Float else { return }
-        maxMovement = val
-        savePreferences()
-        print("📏 Movement tolerance → \(String(format: "%.1f", val * 100))mm")
-    }
-
-    @objc func doRestart() {
-        popover.performClose(nil)
-        restartMonitoring()
-    }
-
-    @objc func doQuit() {
-        NSApplication.shared.terminate(nil)
+    func popoverDidClose(_ notification: Notification) {
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
     }
 }
 

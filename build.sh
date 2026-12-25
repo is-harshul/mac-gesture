@@ -88,6 +88,8 @@ swiftc \
     -framework ApplicationServices \
     -framework Carbon \
     -framework ServiceManagement \
+    -framework CoreAudio \
+    -framework IOKit \
     -o "${MACOS}/${APP_NAME}" \
     Sources/*.swift
 
@@ -113,9 +115,21 @@ echo "   ✅ ${APP_BUNDLE}"
 echo ""
 echo "🔏 Step 4: Ad-hoc code signing..."
 
-codesign --force --deep --sign - "${APP_BUNDLE}" 2>/dev/null && \
-    echo "   ✅ Signed (ad-hoc)" || \
+# Accessibility permission is tied to the signature. An ad-hoc signature changes
+# with every build, so macOS forgets the permission each time. Local builds use a
+# stable identity when one exists (MACGESTURE_SIGN_IDENTITY, or the first Apple
+# Development certificate); CI and releases stay ad-hoc.
+IDENTITY="${MACGESTURE_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ] && [ -z "${CI:-}" ]; then
+    IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+fi
+if [ -n "$IDENTITY" ] && codesign --force --deep --sign "$IDENTITY" "${APP_BUNDLE}" 2>/dev/null; then
+    echo "   ✅ Signed with \"${IDENTITY}\" (permission survives rebuilds)"
+elif codesign --force --deep --sign - "${APP_BUNDLE}" 2>/dev/null; then
+    echo "   ✅ Signed (ad-hoc)"
+else
     echo "   ⚠️  Signing skipped (codesign not available)"
+fi
 echo ""
 echo "========================================"
 echo "  ✅ Build successful! (v${VERSION})"
