@@ -219,10 +219,14 @@ final class EdgeController {
         guard decision.phase == .accepted else { return }
         if decision.justAccepted {
             beginSlide(decision)
-            return
+        } else if value != nil, decision.delta != 0 {
+            apply(decision)
         }
-        guard value != nil, decision.delta != 0 else { return }
-        apply(decision)
+        // A drop of light on the matching screen edge follows the finger.
+        if let control, value != nil {
+            EdgeDroplet.shared.update(left: decision.region == .left, along: decision.y,
+                                      tint: control is VolumeControl ? .systemTeal : .systemYellow)
+        }
     }
 
     func keyDown(at timestamp: Double) {
@@ -307,6 +311,7 @@ final class EdgeController {
 
     /// The only way a slide ends. Safe to call when no slide is in progress.
     private func endSlide(cancelled: Bool) {
+        EdgeDroplet.shared.end()
         if control != nil {
             detents.end()
             // A normal lift lets the last value land; a cancel drops it.

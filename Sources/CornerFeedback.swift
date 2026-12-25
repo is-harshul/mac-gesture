@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 
 /// Feedback in the screen corner that matches the trackpad corner. The first tap
-/// sends a ripple out of the corner; the second grows a chip naming the action,
-/// which then shrinks back into the corner.
+/// lights the corner faintly; the second lights it fully and grows a chip naming
+/// the action, which then shrinks back into the corner.
 final class CornerFeedback {
     static let shared = CornerFeedback()
     static let size = NSSize(width: 340, height: 120)
     static let defaultsKey = "cornerFeedback"
+    static let glowKey = "cornerGlow"
 
     let model = CornerFeedbackModel()
     private var panel: NSPanel?
@@ -18,27 +19,29 @@ final class CornerFeedback {
         get { defaults.object(forKey: Self.defaultsKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.defaultsKey) }
     }
+    /// The light in the screen corner, separate from the chip naming the action.
+    var glows: Bool {
+        get { defaults.object(forKey: Self.glowKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.glowKey) }
+    }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Main thread. The first tap of a double-tap.
     func ping(_ corner: Corner) {
-        guard enabled, !(model.showsChip && model.corner == corner) else { return }
-        present(corner)
-        model.ripple &+= 1
-        withAnimation(.easeOut(duration: 0.18)) { model.glow = true }
-        scheduleLeave(after: 0.45)
+        guard glows, !(model.showsChip && model.corner == corner) else { return }
+        // Heard you: a faint flicker in that corner, waiting for the second tap.
+        CornerLight.shared.flash(corner, strength: 0.5, spread: 0.4)
     }
 
     /// Main thread. The action fired.
     func fire(_ corner: Corner, action: TapAction) {
+        if glows { CornerLight.shared.flash(corner, strength: 1, spread: 1) }
         guard enabled else { return }
         present(corner)
         model.title = action.shortName
         model.icon = action.symbolName
-        model.ripple &+= 1
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.68)) {
             model.showsChip = true
-            model.glow = true
         }
         scheduleLeave(after: 1.3)
     }
@@ -56,7 +59,6 @@ final class CornerFeedback {
             quiet.disablesAnimations = true
             withTransaction(quiet) {
                 model.showsChip = false
-                model.glow = false
                 model.corner = corner
             }
         }
@@ -74,7 +76,6 @@ final class CornerFeedback {
             guard let self else { return }
             withAnimation(self.reduceMotion ? .easeIn(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.9)) {
                 self.model.showsChip = false
-                self.model.glow = false
             }
             let order = DispatchWorkItem { [weak self] in self?.panel?.orderOut(nil) }
             self.ordering = order
@@ -125,9 +126,6 @@ extension Corner {
 
 final class CornerFeedbackModel: ObservableObject {
     @Published var corner: Corner = .topLeftCorner
-    /// Each new value draws one ripple.
-    @Published var ripple = 0
-    @Published var glow = false
     @Published var showsChip = false
     @Published var title = ""
     @Published var icon = "circle"
@@ -140,15 +138,6 @@ private struct CornerFeedbackView: View {
     var body: some View {
         let corner = model.corner
         ZStack(alignment: corner.alignment) {
-            // A soft wash of light that pools in the corner.
-            RadialGradient(colors: [Color.accentColor.opacity(0.32), Color.accentColor.opacity(0)],
-                           center: corner.unitPoint, startRadius: 0, endRadius: 150)
-                .opacity(model.glow ? 1 : 0)
-            if model.ripple > 0 && !reduceMotion {
-                Ripple().id(model.ripple)
-                    .offset(x: corner.isLeft ? -Ripple.size / 2 : Ripple.size / 2,
-                            y: corner.isTop ? -Ripple.size / 2 : Ripple.size / 2)
-            }
             if model.showsChip {
                 chip
                     .padding(14)
@@ -169,21 +158,6 @@ private struct CornerFeedbackView: View {
         .background(BlurBackground().clipShape(Capsule()))
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
-    }
-}
-
-/// One ring that leaves the corner and fades.
-private struct Ripple: View {
-    static let size: CGFloat = 120
-    @State private var spread = false
-
-    var body: some View {
-        Circle()
-            .strokeBorder(Color.accentColor.opacity(0.9), lineWidth: 2.5)
-            .frame(width: Self.size, height: Self.size)
-            .scaleEffect(spread ? 1 : 0.1)
-            .opacity(spread ? 0 : 1)
-            .onAppear { withAnimation(.easeOut(duration: 0.55)) { spread = true } }
     }
 }
 
