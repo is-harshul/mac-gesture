@@ -1,22 +1,50 @@
 // Portions MIT License, Copyright (c) 2026 0x1p0. See THIRD_PARTY_NOTICES.md.
 import AppKit
+import Carbon.HIToolbox
 
 enum EdgeControlKind: String, CaseIterable {
-    case off, brightness, volume
+    case off, brightness, volume, tabs, zoom, undo
 
     var title: String {
         switch self {
         case .off: return "Off"
         case .brightness: return "Brightness"
         case .volume: return "Volume"
+        case .tabs: return "Switch tabs"
+        case .zoom: return "Zoom"
+        case .undo: return "Undo / redo"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .off: return "circle.slash"
+        case .brightness: return "sun.max.fill"
+        case .volume: return "speaker.wave.2.fill"
+        case .tabs: return "square.on.square"
+        case .zoom: return "plus.magnifyingglass"
+        case .undo: return "arrow.uturn.backward"
         }
     }
 
     var control: LevelControl? {
         switch self {
-        case .off: return nil
         case .brightness: return BrightnessControl.shared
         case .volume: return VolumeControl.shared
+        default: return nil
+        }
+    }
+
+    /// Steps instead of a level: one key press per stretch of travel.
+    var isDiscrete: Bool { self == .tabs || self == .zoom || self == .undo }
+
+    /// Up or right is forward. Posts keys and pauses: never inside an event tap.
+    func step(forward: Bool) {
+        switch self {
+        case .tabs: simulateKeyCombo(key: kVK_Tab, flags: forward ? .maskControl : [.maskControl, .maskShift])
+        case .zoom: simulateKeyCombo(key: forward ? kVK_ANSI_Equal : kVK_ANSI_Minus, flags: .maskCommand)
+        case .undo: simulateKeyCombo(key: kVK_ANSI_Z, flags: forward ? [.maskCommand, .maskShift] : .maskCommand)
+        default: break
         }
     }
 }
@@ -35,20 +63,20 @@ enum Corner: String, CaseIterable {
     }
 }
 
-/// One-finger edge sliders and one-finger corner double-taps. Owns an input tap
-/// for clicks and keys while either feature is on, and a pointer-hold tap only
-/// while a slide is in progress. Scroll events never pass through the app.
+/// Edge slides and edge and corner taps, as the current EdgeLayout sets them
+/// up. Owns an input tap for clicks and keys while either feature is on, a
+/// pointer-hold tap only while a one-finger slide is in progress, and a scroll
+/// tap only around a two-finger touch on an edge.
 final class EdgeController {
     static let shared = EdgeController()
 
-    // Settings, main thread.
+    // Master switches, main thread.
     var slidesEnabled = false
     var cornersEnabled = false
-    var leftEdge: EdgeControlKind = .brightness
-    var rightEdge: EdgeControlKind = .volume
-    var cornerActions: [Corner: TapAction] = [:]
 
     var isActive: Bool { eventTap != nil }
+    /// The layout in force now, profiles applied.
+    private(set) var layout = EdgeLayout()
 
     private var recognizer = EdgeGestureRecognizer()
     private var taps = EdgeTapRecognizer()
@@ -60,10 +88,12 @@ final class EdgeController {
     // The slide in progress.
     private var control: LevelControl?
     private var value: RelativeGestureValue?
+    private var bounds: ClosedRange<Double> = 0...1
+    private var notches: [Double] = []
+    private var discrete: EdgeControlKind?
+    private var steps = StepAccumulator()
     private var detents = DetentHaptics()
-    /// The defaults: sliding inward from the edge trades range for control,
-    /// and a quick flick covers more range than a slow, deliberate movement.
-    private let feel = GestureFeel(precision: true, acceleration: true)
+    private var feel = GestureFeel()
     private var fineEngaged = false
     private var lastTargetCheck = 0.0
     private var inputWatchdog: Timer?
@@ -71,6 +101,7 @@ final class EdgeController {
     /// begin: beginning reads Core Audio or DisplayServices, and the click that
     /// triggered the drain cancels the slide anyway.
     private var drainingForClick = false
+    private var sliding: Bool { control != nil || discrete != nil }
 
     // Pointer hold: where the pointer was when the finger landed, before the slide could move it.
     private var captureCursor: CGPoint?
@@ -84,6 +115,10 @@ final class EdgeController {
     private var eventSource: CFRunLoopSource?
     private var holdTap: CFMachPort?
     private var holdSource: CFRunLoopSource?
+    private var scrollTap: CFMachPort?
+    private var scrollSource: CFRunLoopSource?
+    /// After a two-finger slide, the scroll momentum macOS still sends is swallowed until this time.
+    private var momentumUntil = 0.0
     private var tapRecovery = TapRecovery()
     private var claimedButtons = Set<Int64>()
     private var accessObserver: NSObjectProtocol?
@@ -131,36 +166,27 @@ final class EdgeController {
         return !gestureConfiguration.enabledRegions.isEmpty || !tapConfiguration.slots.isEmpty
     }
 
-    private func action(for corner: Corner) -> TapAction? {
-        guard let action = cornerActions[corner], action.isEnabled, action != .customShortcut else { return nil }
+    /// The action a tap slot runs now, or nil. Custom shortcuts belong to finger taps only.
+    func tapAction(_ region: TapRegion, _ gesture: TapGesture) -> TapAction? {
+        guard let action = TapAction(rawValue: layout.tap(region, gesture)), action.isEnabled,
+              action != .customShortcut else { return nil }
         return action
     }
 
     // MARK: Settings
 
-    /// Call after any setting changes, on launch, and when isEnabled changes. Installs or removes the tap.
+    /// Call after any setting changes, on launch, when isEnabled changes and when the
+    /// front app or the displays change. Installs or removes the tap.
     func settingsChanged() {
-        var taps = TapConfiguration()
-        taps.requiredFingers = 1
-        taps.cornerFingers = 1
-        taps.cornerSize = 0.14
-        taps.typingCooldown = 0.45
-        taps.slots = cornersEnabled ? Set(Corner.allCases.filter { action(for: $0) != nil }.map { "\($0.rawValue).doubleTap" }) : []
+        layout = AppContext.shared.layout
+        var taps = layout.tapConfiguration(enabled: cornersEnabled, typingCooldown: 0.45)
+        taps.slots = taps.slots.filter { key in
+            let parts = key.split(separator: ".").map(String.init)
+            guard parts.count == 2, let region = TapRegion(rawValue: parts[0]), let gesture = TapGesture(rawValue: parts[1]) else { return false }
+            return tapAction(region, gesture) != nil
+        }
         tapConfiguration = taps
-
-        var slides = GestureConfiguration()
-        slides.requiredFingers = 1
-        slides.leftWidth = 0.2
-        slides.rightWidth = 0.2
-        slides.activationThreshold = 4
-        slides.typingCooldown = 0.45
-        var regions = Set<GestureRegion>()
-        if slidesEnabled && leftEdge != .off { regions.insert(.left) }
-        if slidesEnabled && rightEdge != .off { regions.insert(.right) }
-        slides.enabledRegions = regions
-        // A touch that starts on a corner tap spot must travel further to become a slide.
-        slides.tapGuard = taps
-        gestureConfiguration = slides
+        gestureConfiguration = layout.gestureConfiguration(enabled: slidesEnabled, typingCooldown: 0.45, taps: taps)
 
         if wanted {
             if eventTap == nil {
@@ -210,6 +236,8 @@ final class EdgeController {
         if capturing && !wasCapturing { captureCursor = contacts.count == 1 ? CGEvent(source: nil)?.location : nil }
         if !capturing { captureCursor = nil }
         wasCapturing = capturing
+        // Two fingers on an edge would also scroll the app under the pointer.
+        if capturing && contacts.count >= 2 { installScrollTap() }
 
         if contacts.isEmpty || decision.phase == .rejected || decision.ended {
             if debugMode, decision.justRejected, decision.region != .none { print("↕️ Slide rejected: \(decision.reason)") }
@@ -219,11 +247,11 @@ final class EdgeController {
         guard decision.phase == .accepted else { return }
         if decision.justAccepted {
             beginSlide(decision)
-        } else if value != nil, decision.delta != 0 {
+        } else if sliding, decision.delta != 0 {
             apply(decision)
         }
         // The bezel pulls in as a drop on the matching screen edge and follows the finger.
-        if control != nil, value != nil {
+        if sliding, decision.region.isSide {
             EdgeDroplet.shared.update(left: decision.region == .left, along: decision.y)
         }
     }
@@ -253,29 +281,55 @@ final class EdgeController {
             _ = recognizer.cancel(reason: "Click detected.")
             return
         }
-        let kind = decision.region == .left ? leftEdge : decision.region == .right ? rightEdge : .off
-        guard let control = kind.control else {
+        let option = CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate)
+        guard let slot = layout.slot(for: decision.region, fingers: decision.fingers, option: option),
+              let kind = EdgeControlKind(rawValue: layout.slide(slot)), kind != .off else {
             _ = recognizer.cancel(reason: "This edge has no control.")
             return
         }
+        let settings = AppSettings.shared
+        let now = ProcessInfo.processInfo.systemUptime
+        feel = settings.feel
+        if kind.isDiscrete {
+            discrete = kind
+            steps.reset()
+            if settings.tapOnSlideStart { HapticOutput.play(hapticStyle == .off ? .off : .soft) }
+            if settings.holdPointer && decision.fingers == 1 { holdPointer() }
+            if debugMode { print("↕️ Slide accepted: \(slot.rawValue) → \(kind.title)") }
+            return
+        }
+        guard let control = kind.control else { return }
         guard let start = control.begin() else {
             LevelHUD.shared.showMessage(symbolName: control.symbolName, text: "\(control.title) not available")
             _ = recognizer.cancel(reason: "\(control.title) is not available on the current device.")
-            if debugMode { print("↕️ Slide on \(decision.region.rawValue): \(control.title) not available") }
+            if debugMode { print("↕️ Slide on \(slot.rawValue): \(control.title) not available") }
             return
         }
-        let now = ProcessInfo.processInfo.systemUptime
         self.control = control
+        bounds = settings.bounds(for: control)
+        notches = settings.notches(for: control)
         value = RelativeGestureValue(value: start)
         fineEngaged = false
         lastTargetCheck = now
-        if let strength = detents.begin(value: start, at: now) { play(strength) }
+        detents.spacing = settings.hapticSteps
+        if let strength = detents.begin(value: start, at: now), settings.tapOnSlideStart { play(strength) }
         LevelHUD.shared.show(symbolName: control.symbolName, title: control.title, value: start)
-        holdPointer()
-        if debugMode { print("↕️ Slide accepted: \(decision.region.rawValue) → \(control.title) at \(Int((start * 100).rounded()))%") }
+        if settings.holdPointer && decision.fingers == 1 { holdPointer() }
+        if debugMode { print("↕️ Slide accepted: \(slot.rawValue) → \(control.title) at \(Int((start * 100).rounded()))%") }
     }
 
     private func apply(_ decision: GestureDecision) {
+        let settings = AppSettings.shared
+        if let kind = discrete {
+            let direction = settings.reverseDirection ? -1.0 : 1.0
+            let travel = decision.delta * direction * max(0.1, settings.sensitivity) * feel.accelerationScale(speed: decision.speed)
+            let count = steps.add(travel, stepSize: kDiscreteStepTravel)
+            guard count != 0 else { return }
+            HapticOutput.play(hapticStyle)
+            // A flick never fires a burst: at most three steps a frame.
+            DispatchQueue.main.async { for _ in 0..<min(3, abs(count)) { kind.step(forward: count > 0) } }
+            return
+        }
         guard let control, var level = value else { return }
         let now = ProcessInfo.processInfo.systemUptime
         // Headphones connecting or a display going away ends the slide without a jump.
@@ -292,8 +346,9 @@ final class EdgeController {
         let entersFine = fine && !fineEngaged
         fineEngaged = fine
         let previous = level.value
-        let requested = level.apply(delta: decision.delta, sensitivity: 1, inverted: false, bounds: 0...1,
-                                    scale: feel.scale(speed: decision.speed, inward: decision.inward))
+        let requested = level.apply(delta: decision.delta, sensitivity: settings.sensitivity, inverted: settings.reverseDirection,
+                                    bounds: bounds, scale: feel.scale(speed: decision.speed, inward: decision.inward),
+                                    notches: notches, capture: 0.015)
         value = level
         guard abs(requested - previous) > 0.000_01 else {
             if entersFine { softCue(at: now) }
@@ -301,29 +356,46 @@ final class EdgeController {
         }
         LevelWriter.shared.request(requested, on: control)
         LevelHUD.shared.show(symbolName: control.symbolName, title: control.title, value: requested)
-        if let strength = detents.update(value: requested, bounds: 0...1, at: now) {
+        // Arriving on a favourite or the middle notch: a soft tap, and the level rests there.
+        let landed = notches.contains { abs($0 - requested) < 0.000_01 }
+        if let strength = detents.update(value: requested, bounds: bounds, at: now) {
             play(strength)
-        } else if entersFine {
+        } else if landed || entersFine {
             softCue(at: now)
         }
     }
 
     /// The only way a slide ends. Safe to call when no slide is in progress.
     private func endSlide(cancelled: Bool) {
+        let wasSliding = sliding
         EdgeDroplet.shared.end()
         if control != nil {
             detents.end()
             // A normal lift lets the last value land; a cancel drops it.
-            if cancelled { LevelWriter.shared.cancel() }
+            if cancelled {
+                LevelWriter.shared.cancel()
+            } else if control === VolumeControl.shared, AppSettings.shared.playsVolumeClick {
+                // After the last write has had a moment to land, like the volume keys.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Self.volumeClick?.stop(); Self.volumeClick?.play() }
+            }
             control = nil
             value = nil
         }
+        if scrollTap != nil {
+            // Only a real slide's momentum is swallowed; a rejected touch scrolls on as normal.
+            if wasSliding { momentumUntil = ProcessInfo.processInfo.systemUptime + 1.0 }
+            scheduleScrollTapRemoval()
+        }
+        discrete = nil
         releasePointer()
         inputWatchdog?.invalidate()
         inputWatchdog = nil
     }
 
-    /// Precision engaging: a soft tick.
+    private static let volumeClick = NSSound(contentsOfFile: "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff",
+                                             byReference: true)
+
+    /// Precision engaging, or landing on a notch: a soft tick.
     private func softCue(at time: Double) {
         guard hapticStyle != .off, detents.cue(at: time) else { return }
         HapticOutput.play(.soft)
@@ -385,24 +457,29 @@ final class EdgeController {
         NSCursor.unhide()
     }
 
-    // MARK: Corner taps
+    // MARK: Edge and corner taps
 
     private func handleTaps(_ contacts: [TouchContact], at timestamp: Double) {
         let pendingBefore = taps.pendingTap?.end
         guard let event = taps.process(contacts: contacts, timestamp: timestamp, configuration: tapConfiguration) else {
             // A first tap just landed in a corner: answer it where it happened.
             if let pending = taps.pendingTap, pending.end != pendingBefore,
-               let corner = Corner(rawValue: pending.region.rawValue), action(for: corner) != nil {
+               let corner = Corner(rawValue: pending.region.rawValue),
+               TapGesture.allCases.contains(where: { tapAction(pending.region, $0) != nil }) {
                 DispatchQueue.main.async { CornerFeedback.shared.ping(corner) }
             }
             return
         }
-        guard let corner = Corner(rawValue: event.region.rawValue), let action = action(for: corner) else { return }
+        guard let action = tapAction(event.region, event.gesture) else { return }
         HapticOutput.play(hapticStyle)
-        if debugMode { print("◰ Corner double-tap: \(corner.rawValue) → \(action.displayName)") }
+        if debugMode { print("◰ \(event.region.rawValue) \(event.gesture.rawValue) → \(action.displayName)") }
         // Never inside the input tap: actions post events and pause between them.
         DispatchQueue.main.async {
-            CornerFeedback.shared.fire(corner, action: action)
+            if let corner = Corner(rawValue: event.region.rawValue) {
+                CornerFeedback.shared.fire(corner, action: action)
+            } else if CornerFeedback.shared.enabled {
+                LevelHUD.shared.showMessage(symbolName: action.symbolName, text: action.shortName)
+            }
             action.execute()
         }
     }
@@ -445,6 +522,42 @@ final class EdgeController {
         watchTaps()
     }
 
+    private func installScrollTap() {
+        guard scrollTap == nil else { return }
+        let mask = CGEventMask(1 << CGEventType.scrollWheel.rawValue)
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                          options: .defaultTap, eventsOfInterest: mask,
+                                          callback: { _, type, event, _ in
+            EdgeController.shared.handleScrollEvent(type: type, event: event)
+        }, userInfo: nil) else { return }
+        scrollTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        scrollSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        watchTaps()
+    }
+
+    private func removeScrollTap() {
+        if let scrollTap {
+            CGEvent.tapEnable(tap: scrollTap, enable: false)
+            CFMachPortInvalidate(scrollTap)
+        }
+        if let scrollSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), scrollSource, .commonModes) }
+        scrollTap = nil
+        scrollSource = nil
+        watchTaps()
+    }
+
+    /// Scroll events pass through this app only around a two-finger edge touch.
+    private func scheduleScrollTapRemoval() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+            guard let self, self.scrollTap != nil, !self.recognizer.isCapturing, !self.sliding,
+                  ProcessInfo.processInfo.systemUptime >= self.momentumUntil else { return }
+            self.removeScrollTap()
+        }
+    }
+
     private func removeHoldTap() {
         if let holdTap {
             CGEvent.tapEnable(tap: holdTap, enable: false)
@@ -459,6 +572,7 @@ final class EdgeController {
     private func removeTaps() {
         releasePointer()
         removeHoldTap()
+        removeScrollTap()
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: false)
             CFMachPortInvalidate(eventTap)
@@ -471,7 +585,7 @@ final class EdgeController {
 
     /// The watchdog guards whichever taps are in the input path right now.
     private func watchTaps() {
-        MainThreadWatchdog.shared.watch([eventTap, holdTap].compactMap { $0 })
+        MainThreadWatchdog.shared.watch([eventTap, holdTap, scrollTap].compactMap { $0 })
     }
 
     /// macOS switched a tap off. It comes back only if access is really still
@@ -479,7 +593,7 @@ final class EdgeController {
     private func recoverTap(_ tap: CFMachPort?, _ type: CGEventType) {
         let kind = type == .tapDisabledByTimeout ? "timeout" : "user input"
         DispatchQueue.main.async { [weak self] in
-            guard let self, let tap, tap == self.eventTap || tap == self.holdTap else { return }
+            guard let self, let tap, tap == self.eventTap || tap == self.holdTap || tap == self.scrollTap else { return }
             let trusted = Self.accessIsLive()
             if self.tapRecovery.mayResume(trusted: trusted, at: ProcessInfo.processInfo.systemUptime) {
                 CGEvent.tapEnable(tap: tap, enable: true)
@@ -533,6 +647,21 @@ final class EdgeController {
         default:
             return pass
         }
+    }
+
+    /// Swallows scrolling while two fingers slide on an edge, and the momentum after.
+    private func handleScrollEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        let pass = Unmanaged.passUnretained(event)
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            recoverTap(scrollTap, type)
+            return pass
+        }
+        if recognizer.isCapturing || sliding { return nil }
+        let momentum = event.getIntegerValueField(.scrollWheelEventMomentumPhase) != 0
+        if momentum, ProcessInfo.processInfo.systemUptime < momentumUntil { return nil }
+        // A new scroll began: the slide's momentum is over.
+        if !momentum { momentumUntil = 0 }
+        return pass
     }
 
     private func handleHoldEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {

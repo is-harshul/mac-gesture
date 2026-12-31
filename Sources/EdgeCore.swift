@@ -597,12 +597,13 @@ struct TapRecovery {
 enum DetentStrength { case step, stop }   // stop = a limit was reached
 
 /// A notched dial, not a metronome (a fixed
-/// 5% spacing). Detents sit at fixed places: the shown number reaching a
+/// spacing). Detents sit at fixed places: the shown number reaching a
 /// multiple of the spacing, and both limits. Feed it the level the finger asked
 /// for, on the frame it asked. A detent that just ticked has hysteresis, so a
 /// finger resting on it can't chatter. The caller decides whether to play.
 struct DetentHaptics {
-    static let spacing = 0.05
+    /// Where steps sit: every 1%, 5% or 10% of the shown number.
+    var spacing = 0.05
     /// Quick enough that a brisk slide still ratchets through every 5% detent.
     static let minimumInterval = 0.05
     /// Within this of a limit the level is on it: arriving ticks, leaving doesn't.
@@ -616,7 +617,7 @@ struct DetentHaptics {
     private var lastPulseTime: Double?
 
     /// The hysteresis: how far past a detent that just ticked the level must go to tick it again.
-    var rearm: Double { min(0.01, Self.spacing * 0.3) }
+    var rearm: Double { min(0.01, spacing * 0.3) }
 
     /// Returns .step: the slider "catches" the finger on acceptance.
     mutating func begin(value: Double, at time: Double) -> DetentStrength? {
@@ -652,7 +653,7 @@ struct DetentHaptics {
         let stops = anchors.filter { passed($0, stop: true) }
         // Steps: the shown number reaching a multiple of the spacing. A stop's own
         // number belongs to the stop, so the two never tick twice.
-        let step = Self.spacing
+        let step = spacing
         let reach = Self.half + rearm
         let low = (min(previous, value) - reach) / step, high = (max(previous, value) + reach) / step
         let steps = stride(from: low.rounded(.down), through: high.rounded(.up), by: 1)

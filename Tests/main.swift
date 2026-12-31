@@ -838,6 +838,114 @@ func testDetentInactiveBeforeBegin() {
     expect(d.update(value: 0.6, bounds: 0...1, at: 3) == nil, "inactive after end")
 }
 
+
+// MARK: - Layout tests
+
+func testLayoutSlotRouting() {
+    var layout = EdgeLayout()
+    layout.setSlide(.leftOption, "zoom")
+    expect(layout.slot(for: .left, fingers: 1, option: false) == .left, "base")
+    expect(layout.slot(for: .left, fingers: 1, option: true) == .leftOption, "option layer")
+    expect(layout.slot(for: .right, fingers: 1, option: true) == .right, "empty option layer falls through")
+    expect(layout.slot(for: .left, fingers: 2, option: true) == .leftAlternate, "other finger count wins")
+    expect(layout.slot(for: .topRight, fingers: 1, option: false) == .top, "top halves are top")
+    expect(layout.slot(for: .none, fingers: 1, option: false) == nil, "no region")
+}
+
+func testLayoutGestureConfiguration() {
+    var layout = EdgeLayout()
+    layout.setSlide(.right, "off")
+    layout.setSlide(.rightAlternate, "tabs")
+    layout.setSlide(.top, "zoom")
+    let taps = layout.tapConfiguration(enabled: true, typingCooldown: 0.45)
+    var config = layout.gestureConfiguration(enabled: true, typingCooldown: 0.45, taps: taps)
+    expect(config.enabledRegions == [.left, .right], "top needs its strip; right has a layer")
+    expect(config.fingerLayers && config.alternateRegions == [.right], "layer on the right only")
+    layout.topEnabled = true
+    config = layout.gestureConfiguration(enabled: true, typingCooldown: 0.45, taps: taps)
+    expect(config.enabledRegions.isSuperset(of: [.topLeft, .topRight]), "top strip on")
+    expect(layout.gestureConfiguration(enabled: false, typingCooldown: 0.45, taps: taps).enabledRegions.isEmpty, "master off")
+}
+
+func testLayoutTapConfiguration() {
+    var layout = EdgeLayout()
+    layout.fingers = 2
+    layout.setTap(.topLeftCorner, .doubleTap, "mission_control")
+    layout.setTap(.top, .doubleTap, "play_pause")
+    var taps = layout.tapConfiguration(enabled: true, typingCooldown: 0.45)
+    expect(taps.slots == ["topLeftCorner.doubleTap"], "top tap needs the top strip")
+    expect(taps.requiredFingers(for: .left) == 2 && taps.requiredFingers(for: .topLeftCorner) == 1, "corners take one finger")
+    layout.topEnabled = true
+    taps = layout.tapConfiguration(enabled: true, typingCooldown: 0.45)
+    expect(taps.slots.count == 2, "top tap usable")
+    expect(layout.tapConfiguration(enabled: false, typingCooldown: 0.45).slots.isEmpty, "master off")
+}
+
+func testProfilesLayer() {
+    var base = EdgeLayout()
+    base.setTap(.topRightCorner, .doubleTap, "play_pause")
+    var docked = LayoutProfile()
+    docked.slides["left"] = "volume"
+    var app = LayoutProfile()
+    app.slides["left"] = "tabs"
+    app.taps["topRightCorner.doubleTap"] = kTapNone
+    let both = effectiveLayout(base: base, docked: docked, app: app)
+    expect(both.slide(.left) == "tabs", "app wins")
+    expect(both.slide(.right) == "volume", "untouched slot keeps everyday")
+    expect(both.tap(.topRightCorner, .doubleTap) == kTapNone, "override can switch a slot off")
+    expect(effectiveLayout(base: base, docked: docked, app: nil).slide(.left) == "volume", "docked over everyday")
+    expect(effectiveLayout(base: base, docked: nil, app: nil) == base, "no profiles")
+}
+
+func testLayoutCodableRoundTrip() {
+    var layout = EdgeLayout()
+    layout.fingers = 2
+    layout.setTap(.left, .tapHold, "mute")
+    let data = try? JSONEncoder().encode(layout)
+    let back = data.flatMap { try? JSONDecoder().decode(EdgeLayout.self, from: $0) }
+    expect(back == layout, "round trip")
+}
+
+func testPresetKeepsGeometry() {
+    var layout = EdgeLayout()
+    layout.fingers = 2
+    layout.leftWidth = 0.3
+    let media = EdgePreset.media.applied(to: layout)
+    expect(media.fingers == 2 && media.leftWidth == 0.3, "geometry kept")
+    expect(media.tap(.right, .doubleTap) == "play_pause", "preset taps")
+    expect(EdgePreset.clear.applied(to: layout).slides.isEmpty, "clear")
+}
+
+func testStepAccumulator() {
+    var steps = StepAccumulator()
+    expect(steps.add(0.05, stepSize: 0.07) == 0, "not yet")
+    expect(steps.add(0.05, stepSize: 0.07) == 1, "carried over")
+    expect(steps.add(-0.02, stepSize: 0.07) == 0, "reversal drops the carry")
+    expect(steps.add(-0.06, stepSize: 0.07) == -1, "back")
+    expect(steps.add(0.30, stepSize: 0.07) == 4, "a flick is several")
+    expect(steps.add(.nan, stepSize: 0.07) == 0, "nan ignored")
+}
+
+func testLevelLimitsRange() {
+    expect(LevelLimits(lowest: 0.2, highest: 0.8).range == 0.2...0.8, "normal")
+    expect(LevelLimits(lowest: 0.9, highest: 0.1).range == 0.1...0.9, "swapped stays valid")
+    expect(LevelLimits(lowest: -1, highest: 3).range == 0...1, "clamped")
+}
+
+func testLevelRestsOnNotch() {
+    var v = RelativeGestureValue(value: 0.48)
+    expect(v.apply(delta: 0.012, sensitivity: 1, inverted: false, bounds: 0...1, notches: [0.5], capture: 0.015) == 0.5, "captured")
+    expect(v.apply(delta: 0.03, sensitivity: 1, inverted: false, bounds: 0...1, notches: [0.5], capture: 0.015) > 0.51, "leaves the notch")
+}
+
+func testDetentSpacingTenPercent() {
+    var d = DetentHaptics()
+    d.spacing = 0.1
+    _ = d.begin(value: 0.50, at: 0)
+    expect(d.update(value: 0.548, bounds: 0...1, at: 0.10) == nil, "no 55% step at 10% spacing")
+    expect(d.update(value: 0.598, bounds: 0...1, at: 0.20) == .step, "60% ticks")
+}
+
 // MARK: - Run
 
 test("testParseKeepsOnlyTouchingStates", testParseKeepsOnlyTouchingStates)
@@ -926,6 +1034,17 @@ test("testDetentLimitIsStop", testDetentLimitIsStop)
 test("testDetentRateLimited", testDetentRateLimited)
 test("testDetentNoChatterOnRest", testDetentNoChatterOnRest)
 test("testDetentInactiveBeforeBegin", testDetentInactiveBeforeBegin)
+
+test("testLayoutSlotRouting", testLayoutSlotRouting)
+test("testLayoutGestureConfiguration", testLayoutGestureConfiguration)
+test("testLayoutTapConfiguration", testLayoutTapConfiguration)
+test("testProfilesLayer", testProfilesLayer)
+test("testLayoutCodableRoundTrip", testLayoutCodableRoundTrip)
+test("testPresetKeepsGeometry", testPresetKeepsGeometry)
+test("testStepAccumulator", testStepAccumulator)
+test("testLevelLimitsRange", testLevelLimitsRange)
+test("testLevelRestsOnNotch", testLevelRestsOnNotch)
+test("testDetentSpacingTenPercent", testDetentSpacingTenPercent)
 
 print("\(totalPassed) passed, \(totalFailed) failed")
 exit(totalFailed == 0 ? 0 : 1)
