@@ -75,6 +75,19 @@ Real taps are 30–100ms with almost no movement. Swipes are 200ms+. The combina
 
 ---
 
+## Settings window
+
+Open **Settings** from the popover (or launch MacGesture again) for the full setup:
+
+| Page | What's there |
+|---|---|
+| **Edges & corners** | Clickable trackpad map; slide with 1 or 2 fingers; per edge: slide (brightness, volume, switch tabs, zoom, undo/redo), double-tap, tap and hold, width. Advanced: presets, top and bottom edges, second actions with ⌥ or the other finger count |
+| **Finger taps** | 3/4/5-finger tap actions, tap duration, movement, palm rejection |
+| **Feel** | Haptic strength, indicator, tap results, edge drop, corner swell, light colour, ambient light; fine control, speed curve, 50% notch, reverse. Advanced: sensitivity, hold pointer, 1/5/10% steps, indicator width, volume click |
+| **Sound & display** | Lowest/highest volume and brightness, mute at zero, follow the pointer, extra dim. Advanced: limits per output device, favourite levels |
+| **Apps** | Per-app profiles that override only the slots you pick, a docked profile for external displays, paused apps |
+| **General** | Open at login, Dock icon, theme, menu bar level, scroll the icon for volume (⌥ brightness), clipboard history (in memory only), global shortcuts, update check |
+
 ## Installation
 
 ### Download (Recommended)
@@ -103,7 +116,7 @@ On first launch, grant Accessibility access:
 
 The app starts and reads the trackpad without it; actions, edge sliders and corner taps wait until access is granted and start on their own within a few seconds. If the switch is on but the popover still says "Needs Accessibility" (common after an update), click **Allow Accessibility access…**: it clears MacGesture's stale entry and asks again.
 
-> Mac Gesture uses `CGEvent` to simulate mouse/keyboard events. It has zero network access and never collects any data.
+> Mac Gesture uses `CGEvent` to simulate mouse/keyboard events. It never collects any data. Its only network access is the optional update check (General → Updates, off by default), which asks GitHub for the latest version number.
 
 ### Open at Login
 
