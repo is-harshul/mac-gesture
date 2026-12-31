@@ -139,6 +139,8 @@ final class PopoverModel: ObservableObject {
         if !taps.isEmpty { parts.append(taps.joined(separator: " ")) }
         if EdgeController.shared.slidesEnabled { parts.append("edges") }
         if EdgeController.shared.cornersEnabled { parts.append("corners") }
+        if AppContext.shared.isPausedHere, let app = AppContext.shared.frontmost { return "Paused in \(app.name)" }
+        if let profile = AppContext.shared.activeProfileName { parts.append(profile) }
         return parts.isEmpty ? "Nothing set up yet" : "Ready · " + parts.joined(separator: " · ")
     }
 
@@ -193,6 +195,7 @@ final class PopoverModel: ObservableObject {
         }
         if action != .customShortcut { stopRecording() }
         savePreferences()
+        ClipboardHistory.shared.setWatching(AppSettings.shared.usesAction(.clipboardHistory))
         app?.updateIcon()
         changed()
     }
@@ -272,18 +275,27 @@ final class PopoverModel: ObservableObject {
         get { EdgeController.shared.cornersEnabled }
         set { EdgeController.shared.cornersEnabled = newValue; edgesChanged() }
     }
+    // The popover edits the everyday layout; profiles live in Settings.
     var leftEdge: EdgeControlKind {
-        get { EdgeController.shared.leftEdge }
-        set { EdgeController.shared.leftEdge = newValue; edgesChanged() }
+        get { EdgeControlKind(rawValue: AppSettings.shared.layout.slide(.left)) ?? .off }
+        set { AppSettings.shared.layout.setSlide(.left, newValue.rawValue); changed() }
     }
     var rightEdge: EdgeControlKind {
-        get { EdgeController.shared.rightEdge }
-        set { EdgeController.shared.rightEdge = newValue; edgesChanged() }
+        get { EdgeControlKind(rawValue: AppSettings.shared.layout.slide(.right)) ?? .off }
+        set { AppSettings.shared.layout.setSlide(.right, newValue.rawValue); changed() }
     }
-    func corner(_ corner: Corner) -> TapAction { EdgeController.shared.cornerActions[corner] ?? .none }
+    func corner(_ corner: Corner) -> TapAction {
+        TapRegion(rawValue: corner.rawValue).flatMap { TapAction(rawValue: AppSettings.shared.layout.tap($0, .doubleTap)) } ?? .none
+    }
     func setCorner(_ corner: Corner, _ action: TapAction) {
-        EdgeController.shared.cornerActions[corner] = action
-        edgesChanged()
+        guard let region = TapRegion(rawValue: corner.rawValue) else { return }
+        AppSettings.shared.layout.setTap(region, .doubleTap, action.rawValue)
+        changed()
+    }
+
+    func openSettings() {
+        app?.popover.performClose(nil)
+        SettingsWindow.shared.show()
     }
 
     var edgesSummary: String {
@@ -362,7 +374,7 @@ struct PopoverView: View {
                 } else {
                     Tile(title: "Resume", icon: "play.fill") { model.enabled = true }
                 }
-                Tile(title: "Restart", icon: "arrow.clockwise") { model.restartDetection() }
+                Tile(title: "Settings", icon: "gearshape") { model.openSettings() }
             }
             // Always in place, folded to nothing when closed, so the popover
             // grows and shrinks with it instead of jumping.
@@ -458,14 +470,14 @@ struct PopoverView: View {
 
     private var edgesContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ToggleRow("One-finger edge sliders", Binding(get: { model.slidesEnabled }, set: { model.slidesEnabled = $0 }))
+            ToggleRow("Edge sliders", Binding(get: { model.slidesEnabled }, set: { model.slidesEnabled = $0 }))
             Group {
                 SettingRow(label: "Left edge") { kindPicker(Binding(get: { model.leftEdge }, set: { model.leftEdge = $0 })) }
                 SettingRow(label: "Right edge") { kindPicker(Binding(get: { model.rightEdge }, set: { model.rightEdge = $0 })) }
             }.disabled(!model.slidesEnabled).opacity(model.slidesEnabled ? 1 : 0.45)
             ToggleRow("Edge drop", Binding(get: { model.edgeDroplet }, set: { model.edgeDroplet = $0 }))
                 .disabled(!model.slidesEnabled).opacity(model.slidesEnabled ? 1 : 0.45)
-            Note("Slide one finger up or down along an edge, like a slider. The pointer stays put; scrolling is untouched. Slide inward for finer control.")
+            Note("Slide up or down along an edge, like a slider. Slide inward for finer control. More edges, layers and per-app setups are in Settings.")
         }
     }
 
@@ -477,7 +489,7 @@ struct PopoverView: View {
 
     private var cornersContent: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ToggleRow("One-finger corner double-tap", Binding(get: { model.cornersEnabled }, set: { model.cornersEnabled = $0 }))
+            ToggleRow("Edge and corner taps", Binding(get: { model.cornersEnabled }, set: { model.cornersEnabled = $0 }))
             Group {
                 ForEach(Corner.allCases, id: \.self) { corner in
                     SettingRow(label: corner.title) {
@@ -548,6 +560,7 @@ struct PopoverView: View {
                 }
                 .help("Opens System Settings. If MacGesture is already listed there, this resets the entry.")
             }
+            Button { model.restartDetection() } label: { MenuLabel("Restart touch detection", icon: "arrow.clockwise") }
             Button { model.openCoffee() } label: { MenuLabel("Buy me a coffee…", icon: "cup.and.saucer") }
             HStack {
                 Text("Pause gestures").foregroundColor(.secondary)

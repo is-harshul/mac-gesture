@@ -5,7 +5,8 @@ import AppKit
 final class LevelHUD {
     static let shared = LevelHUD()
 
-    private static let size = NSSize(width: 220, height: 56)
+    /// The pill's width comes from Feel's indicator width.
+    private var size: NSSize { NSSize(width: min(400, max(160, AppSettings.shared.indicatorWidth)), height: 56) }
     private var panel: NSPanel?
     private let icon = NSImageView()
     private let track = NSView()
@@ -16,9 +17,11 @@ final class LevelHUD {
     private var visible = false
 
     /// Main thread. Shows or updates the indicator; it hides itself 1.0 s after the last call.
-    func show(symbolName: String, title: String, value: Double) {
+    func show(symbolName: String, title: String, value: Double, force: Bool = false) {
+        guard force || AppSettings.shared.indicator != .off else { return }
         let level = value.isFinite ? min(1, max(0, value)) : 0
         prepare(symbolName: symbolName, description: title)
+        layout()
         track.isHidden = false
         percent.isHidden = false
         message.isHidden = true
@@ -32,6 +35,7 @@ final class LevelHUD {
     /// Main thread. Shows a message with no bar, for example "Volume not available".
     func showMessage(symbolName: String, text: String) {
         prepare(symbolName: symbolName, description: text)
+        layout()
         track.isHidden = true
         percent.isHidden = true
         message.isHidden = false
@@ -44,8 +48,25 @@ final class LevelHUD {
         icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
     }
 
+    /// Fits the pieces to the current width.
+    private func layout() {
+        let size = self.size
+        guard let panel, panel.frame.size != size || track.frame.width != size.width - 110 else { return }
+        if visible {
+            // Grow from the centre while it is on screen.
+            panel.setFrame(NSRect(x: panel.frame.midX - size.width / 2, y: panel.frame.minY, width: size.width, height: size.height), display: false)
+        } else {
+            panel.setContentSize(size)
+        }
+        panel.contentView?.frame = NSRect(origin: .zero, size: size)
+        track.frame = NSRect(x: 52, y: 25, width: size.width - 110, height: 6)
+        percent.frame = NSRect(x: size.width - 54, y: 19, width: 44, height: 18)
+        message.frame = NSRect(x: 52, y: 19, width: size.width - 64, height: 18)
+    }
+
     private func build() {
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size),
+        let size = self.size
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.ignoresMouseEvents = true
@@ -56,7 +77,8 @@ final class LevelHUD {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.alphaValue = 0
 
-        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.size))
+        let effect = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
+        effect.autoresizingMask = [.width, .height]
         effect.material = .hudWindow
         effect.state = .active
         effect.blendingMode = .behindWindow
@@ -105,7 +127,7 @@ final class LevelHUD {
             let mouse = NSEvent.mouseLocation
             let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
             if let area = screen?.visibleFrame {
-                panel.setFrameOrigin(NSPoint(x: area.midX - Self.size.width / 2, y: area.minY + 120))
+                panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.minY + 120))
             }
             panel.orderFrontRegardless()
             if reduceMotion {

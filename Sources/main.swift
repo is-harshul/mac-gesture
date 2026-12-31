@@ -82,6 +82,8 @@ enum TapAction: String, CaseIterable {
     case lockScreen       = "lock_screen"
     case screenshotTools  = "screenshot_tools"
     case showEdgeMap      = "show_edge_map"
+    case clipboardHistory = "clipboard_history"
+    case ambientLight     = "ambient_light"
     case customShortcut   = "custom_shortcut"
 
     var displayName: String {
@@ -110,6 +112,8 @@ enum TapAction: String, CaseIterable {
         case .lockScreen:     return "Lock Screen  (⌃⌘Q)"
         case .screenshotTools: return "Screenshot  (⇧⌘5)"
         case .showEdgeMap:    return "Show Edge Map"
+        case .clipboardHistory: return "Clipboard History"
+        case .ambientLight:   return "Ambient Light"
         case .customShortcut: return "Custom Shortcut"
         }
     }
@@ -161,6 +165,8 @@ enum TapAction: String, CaseIterable {
         case .lockScreen: return "lock.fill"
         case .screenshotTools: return "camera.viewfinder"
         case .showEdgeMap: return "map"
+        case .clipboardHistory: return "list.bullet.clipboard"
+        case .ambientLight: return "sparkles"
         case .customShortcut: return "command"
         }
     }
@@ -171,7 +177,8 @@ enum TapAction: String, CaseIterable {
         case .middleClick, .rightClick: return "Mouse"
         case .closeTab, .newTab, .reopenTab, .refreshPage: return "Browser"
         case .copySelection, .pasteClipboard, .undo: return "Edit"
-        case .missionControl, .launchpad, .spotlight, .lockScreen, .screenshotTools, .showEdgeMap: return "System"
+        case .missionControl, .launchpad, .spotlight, .lockScreen, .screenshotTools, .showEdgeMap,
+             .clipboardHistory, .ambientLight: return "System"
         case .appWindows, .showDesktop, .toggleFullScreen, .minimizeWindow: return "Window"
         case .playPause, .nextTrack, .previousTrack, .muteToggle: return "Media"
         case .customShortcut: return "Custom"
@@ -207,6 +214,8 @@ enum TapAction: String, CaseIterable {
         case .lockScreen:       simulateKeyCombo(key: kVK_ANSI_Q, flags: [.maskCommand, .maskControl])
         case .screenshotTools:  simulateKeyCombo(key: kVK_ANSI_5, flags: [.maskCommand, .maskShift])
         case .showEdgeMap:      EdgeMapHUD.shared.toggle()
+        case .clipboardHistory: ClipboardHistory.shared.showPicker()
+        case .ambientLight:     AmbientLight.shared.toggle()
         case .customShortcut:   break // handled separately with finger count context
         }
     }
@@ -440,12 +449,6 @@ func loadPreferences() {
     let edges = EdgeController.shared
     edges.slidesEnabled = defaults.bool(forKey: kEdgeSlidesEnabled)
     edges.cornersEnabled = defaults.bool(forKey: kCornerTapsEnabled)
-    edges.leftEdge = defaults.string(forKey: "edge_left").flatMap(EdgeControlKind.init(rawValue:)) ?? .brightness
-    edges.rightEdge = defaults.string(forKey: "edge_right").flatMap(EdgeControlKind.init(rawValue:)) ?? .volume
-    for corner in Corner.allCases {
-        let action = defaults.string(forKey: "corner_\(corner.rawValue)").flatMap(TapAction.init(rawValue:)) ?? .none
-        edges.cornerActions[corner] = action == .customShortcut ? TapAction.none : action
-    }
 
     // Load custom shortcuts
     for fc in [3, 4, 5] {
@@ -482,11 +485,6 @@ func savePreferences() {
     let edges = EdgeController.shared
     defaults.set(edges.slidesEnabled, forKey: kEdgeSlidesEnabled)
     defaults.set(edges.cornersEnabled, forKey: kCornerTapsEnabled)
-    defaults.set(edges.leftEdge.rawValue, forKey: "edge_left")
-    defaults.set(edges.rightEdge.rawValue, forKey: "edge_right")
-    for corner in Corner.allCases {
-        defaults.set((edges.cornerActions[corner] ?? .none).rawValue, forKey: "corner_\(corner.rawValue)")
-    }
 
     // Save custom shortcuts
     for fc in [3, 4, 5] {
@@ -543,7 +541,7 @@ private var loggedFrameAge = false
 private var loggedContactSizes = false
 
 func handleTouchFrame(contacts: [TouchContact]?, timestamp: Double) {
-    guard isEnabled else { return }
+    guard isEnabled, !AppContext.shared.isPausedHere else { return }
     let now = ProcessInfo.processInfo.systemUptime
     if debugMode {
         if !loggedFrameAge {
@@ -820,6 +818,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var accessibilityTimer: Timer?
     var keyMonitor: Any?
     var accessibilityWasGranted = false
+    var menuBarTimer: Timer?
+    var scrollMonitor: Any?
 
     /// Typing cooldown: global monitors run on the main thread. Skip the app's own synthetic keys.
     /// A global key monitor created before Accessibility was granted never receives
@@ -856,6 +856,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         loadPreferences()
         setupLoginItem()
+        NSApp.appearance = AppSettings.shared.theme.appearance
+        AppContext.shared.start()
+        startExtras()
 
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -897,6 +900,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.accessibilityCheck()
         }
 
+        // `--settings` or `--settings=edges` opens the settings window at launch.
+        if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--settings") }) {
+            let page = arg.split(separator: "=").dropFirst().first.flatMap { SettingsPage(rawValue: String($0)) }
+            DispatchQueue.main.async { SettingsWindow.shared.show(page: page) }
+        }
+
         print("")
         print("🚀 Running!")
         for (g, fc) in [(gesture3, 3), (gesture4, 4), (gesture5, 5)] {
@@ -910,10 +919,61 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         print("========================================")
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        BrightnessControl.shared.clearExtraDim()
+    }
+
+    /// Opening the app again (Finder, Spotlight) opens its settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsWindow.shared.show()
+        return false
+    }
+
+    /// Hot keys, update checks, clipboard history and the menu bar level.
+    private func startExtras() {
+        let hotKeys = HotKeys.shared
+        hotKeys.onPress = { id in
+            switch id {
+            case .pauseResume: PopoverModel.shared.enabled = !isEnabled
+            case .edgeMap: EdgeMapHUD.shared.show()
+            }
+        }
+        // Held to see the map: letting go hides it.
+        hotKeys.onRelease = { id in if id == .edgeMap { EdgeMapHUD.shared.hide() } }
+        hotKeys.start()
+        UpdateChecker.shared.startSchedule()
+        ClipboardHistory.shared.setWatching(AppSettings.shared.usesAction(.clipboardHistory))
+        menuBarTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard AppSettings.shared.menuBar != .icon else { return }
+            self?.updateIcon()
+        }
+        // Scrolling over the menu bar icon changes the volume; with ⌥, the brightness.
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, AppSettings.shared.scrollIcon, let button = self.statusItem?.button,
+                  event.window === button.window else { return event }
+            self.scrollIcon(event)
+            return nil
+        }
+    }
+
+    private func scrollIcon(_ event: NSEvent) {
+        let brightness = event.modifierFlags.contains(.option)
+        let control: LevelControl = brightness ? BrightnessControl.shared : VolumeControl.shared
+        guard let current = control.begin() else { return }
+        var delta = Double(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.004 : 0.03)
+        if event.isDirectionInvertedFromDevice { delta = -delta }
+        guard delta != 0 else { return }
+        let range = AppSettings.shared.bounds(for: control)
+        let next = min(range.upperBound, max(range.lowerBound, current + delta))
+        LevelWriter.shared.request(next, on: control)
+        LevelHUD.shared.show(symbolName: control.symbolName, title: control.title, value: next)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.updateIcon() }
+    }
+
     // MARK: - Status Bar
 
     func setupStatusBar() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         updateIcon()
 
         popoverHost = NSHostingController(rootView: PopoverView())
@@ -940,7 +1000,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func updateIcon() {
-        statusItem.button?.image = createMenuBarIcon(enabled: isEnabled)
+        guard let statusItem else { return }
+        let content = AppSettings.shared.menuBar
+        let level: Double? = content == .volume ? VolumeControl.shared.begin()
+            : content == .brightness ? BrightnessControl.shared.begin() : nil
+        if let level {
+            let symbol = content == .volume ? "speaker.wave.2.fill" : "sun.max.fill"
+            statusItem.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: content.title)
+            statusItem.button?.imagePosition = .imageLeading
+            statusItem.button?.title = " \(Int((max(0, level) * 100).rounded()))%"
+            statusItem.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            statusItem.button?.appearsDisabled = !isEnabled
+        } else {
+            statusItem.button?.title = ""
+            statusItem.button?.imagePosition = .imageOnly
+            statusItem.button?.appearsDisabled = false
+            statusItem.button?.image = createMenuBarIcon(enabled: isEnabled)
+        }
         if isEnabled {
             var active: [String] = []
             for (g, fc) in [(gesture3, 3), (gesture4, 4), (gesture5, 5)] {
