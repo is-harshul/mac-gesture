@@ -84,35 +84,52 @@ struct EdgeMapEntry: Identifiable {
     let action: String
 }
 
-/// What the map shows, read from the current settings.
+/// What the map shows, read from the layout in force now (profiles applied).
 struct EdgeMapContent {
     var left: EdgeControlKind = .off
     var right: EdgeControlKind = .off
+    var top: EdgeControlKind?
+    var bottom: EdgeControlKind?
     var corners: [Corner: TapAction] = [:]
     var entries: [EdgeMapEntry] = []
+    var profile: String?
 
     static func current() -> EdgeMapContent {
         let edges = EdgeController.shared
+        let layout = AppContext.shared.layout
         var content = EdgeMapContent()
+        content.profile = AppContext.shared.activeProfileName
+        let kind = { (slot: SlideSlot) in EdgeControlKind(rawValue: layout.slide(slot)) ?? .off }
+        let fingerWord = layout.fingers == 1 ? "1-finger" : "2-finger"
+        let otherWord = layout.fingers == 1 ? "2-finger" : "1-finger"
         if edges.slidesEnabled {
-            content.left = edges.leftEdge
-            content.right = edges.rightEdge
-        }
-        if edges.cornersEnabled {
-            for corner in Corner.allCases {
-                if let action = edges.cornerActions[corner], action.isEnabled, action != .customShortcut {
-                    content.corners[corner] = action
-                }
+            content.left = kind(.left)
+            content.right = kind(.right)
+            if layout.topEnabled { content.top = kind(.top) }
+            if layout.bottomEnabled { content.bottom = kind(.bottom) }
+            let slides: [(SlideSlot, String)] = [
+                (.left, "Left edge \(fingerWord) slide"), (.right, "Right edge \(fingerWord) slide"),
+                (.top, "Top edge slide"), (.bottom, "Bottom edge slide"),
+                (.leftOption, "Left edge slide with ⌥"), (.rightOption, "Right edge slide with ⌥"),
+                (.leftAlternate, "Left edge \(otherWord) slide"), (.rightAlternate, "Right edge \(otherWord) slide"),
+            ]
+            for (slot, gesture) in slides {
+                let k = kind(slot)
+                guard k != .off else { continue }
+                if slot == .top && !layout.topEnabled { continue }
+                if slot == .bottom && !layout.bottomEnabled { continue }
+                content.entries.append(EdgeMapEntry(id: "slide-\(slot.rawValue)", icon: k.symbolName, gesture: gesture, action: k.title))
             }
         }
-        for (side, kind) in [("Left", content.left), ("Right", content.right)] where kind != .off {
-            content.entries.append(EdgeMapEntry(id: "edge-\(side)", icon: kind.control?.symbolName ?? "slider.vertical.3",
-                                                gesture: "\(side) edge slide", action: kind.title))
-        }
-        for corner in Corner.allCases {
-            guard let action = content.corners[corner] else { continue }
-            content.entries.append(EdgeMapEntry(id: corner.rawValue, icon: action.symbolName,
-                                                gesture: "\(corner.title) corner double-tap", action: action.shortName))
+        if edges.cornersEnabled {
+            for region in TapRegion.allCases {
+                for gesture in TapGesture.allCases {
+                    guard let action = edges.tapAction(region, gesture) else { continue }
+                    if let corner = Corner(rawValue: region.rawValue), gesture == .doubleTap { content.corners[corner] = action }
+                    content.entries.append(EdgeMapEntry(id: "tap-\(region.rawValue)-\(gesture.rawValue)", icon: action.symbolName,
+                                                        gesture: "\(region.title) \(gesture.title.lowercased())", action: action.shortName))
+                }
+            }
         }
         for g in [gesture3, gesture4, gesture5] where g.action.isEnabled {
             let name = g.action == .customShortcut ? customShortcutFor(fingerCount: g.fingerCount).displayString : g.action.shortName
@@ -123,6 +140,25 @@ struct EdgeMapContent {
     }
 }
 
+extension TapRegion {
+    var title: String {
+        switch self {
+        case .left: return "Left edge"
+        case .right: return "Right edge"
+        case .top: return "Top edge"
+        case .bottom: return "Bottom edge"
+        case .topLeftCorner: return "Top-left corner"
+        case .topRightCorner: return "Top-right corner"
+        case .bottomLeftCorner: return "Bottom-left corner"
+        case .bottomRightCorner: return "Bottom-right corner"
+        }
+    }
+}
+
+extension TapGesture {
+    var title: String { self == .doubleTap ? "Double-tap" : "Tap and hold" }
+}
+
 private struct EdgeMapView: View {
     let content = EdgeMapContent.current()
 
@@ -130,6 +166,9 @@ private struct EdgeMapView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Trackpad map").font(.system(size: 15, weight: .semibold))
+                if let profile = content.profile {
+                    Text(profile).font(.system(size: 11, weight: .medium)).foregroundColor(.secondary)
+                }
                 Spacer(minLength: 16)
                 if !isEnabled {
                     Text("Paused").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary)
@@ -175,6 +214,8 @@ struct EdgeMapDiagram: View {
                 RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.05))
                 zone(content.left, width: strip, height: height)
                 zone(content.right, width: strip, height: height).offset(x: width - strip)
+                if let top = content.top { zone(top, width: width, height: height * 0.15) }
+                if let bottom = content.bottom { zone(bottom, width: width, height: height * 0.15).offset(y: height * 0.85) }
                 ForEach(Corner.allCases, id: \.self) { c in
                     cornerBadge(content.corners[c], size: corner)
                         .offset(x: c.isLeft ? 0 : width - corner, y: c.isTop ? 0 : height - corner)
@@ -188,7 +229,7 @@ struct EdgeMapDiagram: View {
     private func zone(_ kind: EdgeControlKind, width: CGFloat, height: CGFloat) -> some View {
         let on = kind != .off
         return VStack(spacing: 5) {
-            Image(systemName: kind.control?.symbolName ?? "slider.vertical.3").font(.system(size: 15))
+            Image(systemName: on ? kind.symbolName : "slider.vertical.3").font(.system(size: 15))
             Text(on ? kind.title : "Off").font(.system(size: 10, weight: .medium)).lineLimit(1)
         }
         .foregroundColor(Color.primary.opacity(on ? 0.9 : 0.3))
