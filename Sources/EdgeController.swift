@@ -1,4 +1,4 @@
-// Portions adapted from Kinara (https://github.com/0x1p0/kinara), MIT License, Copyright (c) 2026 0x1p0.
+// Portions MIT License, Copyright (c) 2026 0x1p0. See THIRD_PARTY_NOTICES.md.
 import AppKit
 import Carbon.HIToolbox
 
@@ -49,7 +49,7 @@ enum EdgeControlKind: String, CaseIterable {
     }
 }
 
-/// rawValue matches Kinara's TapRegion rawValue.
+/// rawValue matches TapRegion's rawValue.
 enum Corner: String, CaseIterable {
     case topLeftCorner, topRightCorner, bottomLeftCorner, bottomRightCorner
 
@@ -395,7 +395,7 @@ final class EdgeController {
     private static let volumeClick = NSSound(contentsOfFile: "/System/Library/LoginPlugins/BezelServices.loginPlugin/Contents/Resources/volume.aiff",
                                              byReference: true)
 
-    /// Precision engaging, or landing on a notch: a soft tick, as in Kinara.
+    /// Precision engaging, or landing on a notch: a soft tick.
     private func softCue(at time: Double) {
         guard hapticStyle != .off, detents.cue(at: time) else { return }
         HapticOutput.play(.soft)

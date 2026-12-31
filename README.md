@@ -77,7 +77,7 @@ Real taps are 30–100ms with almost no movement. Swipes are 200ms+. The combina
 
 ## Settings window
 
-Open **Settings** from the popover (or launch MacGesture again) for the full setup, modeled on Kinara:
+Open **Settings** from the popover (or launch MacGesture again) for the full setup:
 
 | Page | What's there |
 |---|---|
@@ -348,7 +348,7 @@ Ideas:
 
 ## Acknowledgements
 
-The palm rejection, edge sliders, corner taps, haptic detents and slider feel are adapted from Kinara. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The palm rejection, edge sliders, corner taps, haptic detents and slider feel include MIT-licensed third-party code. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 

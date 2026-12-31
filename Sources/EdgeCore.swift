@@ -1,4 +1,4 @@
-// Portions adapted from Kinara (https://github.com/0x1p0/kinara), MIT License, Copyright (c) 2026 0x1p0.
+// Portions MIT License, Copyright (c) 2026 0x1p0. See THIRD_PARTY_NOTICES.md.
 import Foundation
 
 // MARK: - Edge slides
@@ -477,7 +477,7 @@ struct EdgeTapRecognizer {
     /// A touch reports continuously; a longer silence means its lift was missed.
     static let maximumFrameGap = 0.15
     /// Tap-to-click clicks that follow a recognized edge tap until this time
-    /// belong to Kinara and are withheld from the app under the pointer.
+    /// belong to MacGesture and are withheld from the app under the pointer.
     private(set) var claimsClicksUntil = -Double.infinity
     var isTouching: Bool { started != nil }
     /// A first tap waiting for its second: where, and when it lifted.
@@ -596,8 +596,7 @@ struct TapRecovery {
 
 enum DetentStrength { case step, stop }   // stop = a limit was reached
 
-/// A notched dial, not a metronome (Kinara's GestureHapticFeedback with a fixed
-/// spacing). Detents sit at fixed places: the shown number reaching a
+/// A notched dial, not a metronome (a fixed, adjustable spacing). Detents sit at fixed places: the shown number reaching a
 /// multiple of the spacing, and both limits. Feed it the level the finger asked
 /// for, on the frame it asked. A detent that just ticked has hysteresis, so a
 /// finger resting on it can't chatter. The caller decides whether to play.
@@ -653,16 +652,24 @@ struct DetentHaptics {
         let stops = anchors.filter { passed($0, stop: true) }
         // Steps: the shown number reaching a multiple of the spacing. A stop's own
         // number belongs to the stop, so the two never tick twice.
-        let step = spacing
-        let reach = Self.half + rearm
-        let low = (min(previous, value) - reach) / step, high = (max(previous, value) + reach) / step
-        let steps = stride(from: low.rounded(.down), through: high.rounded(.up), by: 1)
-            .map { $0 * step }
-            .filter { level in bounds.contains(level) && !anchors.contains { abs($0 - level) <= Self.half + Self.tolerance } }
-            .map { rising ? $0 - Self.half : $0 + Self.half }
-            .filter { passed($0, stop: false) }
-        let detents = stops.map { ($0, true) } + steps.map { ($0, false) }
-        guard let last = rising ? detents.max(by: { $0.0 < $1.0 }) : detents.min(by: { $0.0 < $1.0 }) else {
+        // Spelled out with types: older compilers time out on the chained form.
+        let step: Double = spacing
+        let reach: Double = Self.half + rearm
+        let nearAnchor: Double = Self.half + Self.tolerance
+        let low: Double = ((min(previous, value) - reach) / step).rounded(.down)
+        let high: Double = ((max(previous, value) + reach) / step).rounded(.up)
+        var steps: [Double] = []
+        for index in stride(from: low, through: high, by: 1.0) {
+            let level: Double = index * step
+            guard bounds.contains(level) else { continue }
+            if anchors.contains(where: { (anchor: Double) -> Bool in abs(anchor - level) <= nearAnchor }) { continue }
+            let detent: Double = rising ? level - Self.half : level + Self.half
+            if passed(detent, stop: false) { steps.append(detent) }
+        }
+        var detents: [(Double, Bool)] = stops.map { ($0, true) }
+        detents += steps.map { ($0, false) }
+        let last: (Double, Bool)? = rising ? detents.max(by: { $0.0 < $1.0 }) : detents.min(by: { $0.0 < $1.0 })
+        guard let last else {
             if let quiet, abs(value - quiet.detent) >= rearm { self.quiet = nil }
             return nil
         }

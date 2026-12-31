@@ -1,4 +1,4 @@
-// Portions adapted from Kinara (https://github.com/0x1p0/kinara), MIT License, Copyright (c) 2026 0x1p0.
+// Portions MIT License, Copyright (c) 2026 0x1p0. See THIRD_PARTY_NOTICES.md.
 import AppKit
 
 enum HapticStyle: String, CaseIterable {

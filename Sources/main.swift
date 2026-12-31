@@ -501,7 +501,7 @@ func savePreferences() {
 let frameInbox = FrameInbox()
 
 // Runs on the multitouch thread: parse only, then hand off to the main thread.
-// Frames are stamped with the uptime they arrived at, as Kinara does: the device's own
+// Frames are stamped with the uptime they arrived at: the device's own
 // timestamp runs on a different clock (it counts sleep), so comparing it with key
 // presses or the current uptime silently disabled the typing cooldown and the stale check.
 let touchCallback: MTContactCallbackFunction = { device, touchData, numTouches, _, _ in

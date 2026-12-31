@@ -1,4 +1,4 @@
-// Portions adapted from Kinara (https://github.com/0x1p0/kinara), MIT License, Copyright (c) 2026 0x1p0.
+// Portions MIT License, Copyright (c) 2026 0x1p0. See THIRD_PARTY_NOTICES.md.
 import AppKit
 import CoreAudio
 
@@ -132,7 +132,7 @@ final class VolumeControl: LevelControl {
     }
 }
 
-// MARK: - Brightness (private DisplayServices, as Kinara and MonitorControl use it)
+// MARK: - Brightness (private DisplayServices, as MonitorControl uses it)
 
 private typealias GetBrightnessFn = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
 private typealias SetBrightnessFn = @convention(c) (CGDirectDisplayID, Float) -> Int32
