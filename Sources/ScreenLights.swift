@@ -76,28 +76,97 @@ private final class FrameTicker {
     }
 }
 
+// MARK: - Glow
+
+/// The soft light around the edge drop and the corner swell: a colour from
+/// the light palette, or none.
+enum NudgeGlow {
+    static let defaultsKey = "nudgeGlow"
+    static let offValue = "off"
+
+    /// nil when the glow is off.
+    static var colour: LightColour? {
+        get {
+            let raw = defaults.string(forKey: defaultsKey) ?? LightColour.white.rawValue
+            return raw == offValue ? nil : LightColour(rawValue: raw) ?? .white
+        }
+        set { defaults.set(newValue?.rawValue ?? offValue, forKey: defaultsKey) }
+    }
+
+    /// Softens a shape's outline into light with two shadows in the glow
+    /// colour: a close rim and a wide, faint halo that blends into the screen.
+    static func apply(rim: CAShapeLayer, halo: CAShapeLayer, path: CGPath?, strength: CGFloat, at fraction: Double) {
+        guard let colour, let path, strength > 0.01 else {
+            rim.shadowOpacity = 0
+            halo.shadowOpacity = 0
+            return
+        }
+        let tint = colour.colour(at: fraction).cgColor
+        for (layer, radius, opacity) in [(rim, 9.0, 0.9), (halo, 26.0, 1.0)] {
+            layer.path = path
+            layer.shadowColor = tint
+            layer.shadowOffset = .zero
+            layer.shadowRadius = radius
+            layer.shadowOpacity = Float(min(1, strength) * opacity)
+            layer.shadowPath = path
+        }
+    }
+}
+
 // MARK: - Edge drop
+
+enum ScreenEdge {
+    case left, right, top, bottom
+    var isVertical: Bool { self == .left || self == .right }
+
+    init?(_ region: GestureRegion) {
+        switch region {
+        case .left: self = .left
+        case .right: self = .right
+        case .top, .topLeft, .topRight: self = .top
+        case .bottom: self = .bottom
+        case .none: return nil
+        }
+    }
+
+    init?(_ region: TapRegion) {
+        switch region {
+        case .left: self = .left
+        case .right: self = .right
+        case .top: self = .top
+        case .bottom: self = .bottom
+        default: return nil
+        }
+    }
+}
 
 /// While an edge slide adjusts something, the screen's black bezel pulls in
 /// from the matching edge as a drop, like a waterdrop camera notch, joined to
 /// the edge by smooth fillets. It rides along with the finger, trails a longer
 /// tail the faster you move, and melts back into the edge when you lift.
+/// A tap on an edge answers in the same place: a small bead on the first tap,
+/// a bouncing drop with the action's icon for a double-tap, and a slow, full
+/// swell for tap and hold. A soft light in the glow colour surrounds it.
 final class EdgeDroplet {
     static let shared = EdgeDroplet()
     static let defaultsKey = "edgeDroplet"
-    /// The strip the drop lives in, measured from the screen edge.
-    private static let strip: CGFloat = 48
+    /// The strip the drop and its light live in, measured from the screen edge.
+    private static let strip: CGFloat = 96
     /// At rest: the drop's round end, how far it reaches in, and the fillets joining it to the edge.
-    private static let radius: CGFloat = 10
-    private static let reach: CGFloat = 16
-    private static let fillet: CGFloat = 12
+    private static let radius: CGFloat = 13
+    private static let reach: CGFloat = 21
+    private static let fillet: CGFloat = 15
 
     private var window: OverlayWindow?
+    private let halo = CAShapeLayer()
+    private let glow = CAShapeLayer()
     private let shape = CAShapeLayer()
+    private let icon = CALayer()
     private lazy var ticker = FrameTicker { [weak self] dt in self?.tick(dt) ?? false }
 
+    /// A slide is steering the drop.
     private var active = false
-    private var left = true
+    private var edge = ScreenEdge.left
     private var screen = NSRect.zero
     private var grow = LiquidSpring(stiffness: 260, damping: 17)
     /// The drop's centre along the edge (smoothed) and the finger's target.
@@ -105,6 +174,8 @@ final class EdgeDroplet {
     private var target: CGFloat = 0
     private var direction: CGFloat = 1
     private var stretch: CGFloat = 0
+    private var showsIcon = false
+    private var draining: DispatchWorkItem?
 
     var enabled: Bool {
         get { defaults.object(forKey: Self.defaultsKey) as? Bool ?? true }
@@ -112,15 +183,17 @@ final class EdgeDroplet {
     }
 
     /// Main thread, every touch frame of an accepted slide. `along` is the
-    /// finger's 0…1 height on the trackpad.
-    func update(left: Bool, along: Double) {
+    /// finger's 0…1 place along that edge of the trackpad (up, or rightward).
+    func update(edge: ScreenEdge, along: Double) {
         guard enabled, along.isFinite else { return }
-        let starting = !active || left != self.left
+        let starting = !active || edge != self.edge
         if starting {
             guard let screen = screenUnderPointer() else { return }
-            prepare(on: screen.frame, left: left)
+            prepare(on: screen.frame, edge: edge)
+            draining?.cancel()
+            showsIcon = false
         }
-        target = screen.minY + CGFloat(min(1, max(0, along))) * screen.height
+        target = point(along)
         if starting {
             active = true
             position = target
@@ -137,18 +210,94 @@ final class EdgeDroplet {
         ticker.start()
     }
 
-    private func prepare(on frame: NSRect, left: Bool) {
+    /// The first tap of a double-tap or of tap and hold: a small bead that
+    /// drains unless the second touch follows.
+    func ping(edge: ScreenEdge, along: Double) {
+        guard enabled, !active, pulse(edge: edge, along: along) else { return }
+        showsIcon = false
+        grow.target = 0.45
+        drain(after: 0.32)
+    }
+
+    /// The action ran. A double-tap lands with a bounce; tap and hold swells
+    /// slowly and stays a little longer.
+    func fire(edge: ScreenEdge, along: Double, gesture: TapGesture, symbolName: String) {
+        guard enabled, !active, pulse(edge: edge, along: along) else { return }
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        icon.contents = image
+        icon.contentsScale = window?.backingScaleFactor ?? 2
+        CATransaction.commit()
+        showsIcon = image != nil
+        switch gesture {
+        case .doubleTap:
+            grow.stiffness = 320
+            grow.damping = 13
+            grow.target = 1.35
+            grow.velocity += 6
+            drain(after: 0.95)
+        case .tapHold:
+            grow.stiffness = 110
+            grow.damping = 16
+            grow.target = 1.5
+            drain(after: 1.3)
+        }
+    }
+
+    /// Places a tap's drop; false when there is no screen or a slide owns the drop.
+    private func pulse(edge: ScreenEdge, along: Double) -> Bool {
+        guard along.isFinite, let screen = screenUnderPointer() else { return false }
+        let fresh = window?.isVisible != true || edge != self.edge || screen.frame != self.screen
+        prepare(on: screen.frame, edge: edge)
+        target = point(along)
+        if fresh { position = target }
+        stretch = 0
+        window?.orderFrontRegardless()
+        ticker.start()
+        return true
+    }
+
+    private func drain(after delay: TimeInterval) {
+        draining?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.active else { return }
+            self.grow.stiffness = 260
+            self.grow.damping = 17
+            self.grow.target = 0
+            self.ticker.start()
+        }
+        draining = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// 0…1 along the edge to points along the window's long side.
+    private func point(_ along: Double) -> CGFloat {
+        let length = edge.isVertical ? screen.height : screen.width
+        return CGFloat(min(1, max(0, along))) * length
+    }
+
+    private func prepare(on frame: NSRect, edge: ScreenEdge) {
         // Still draining from the last slide on this edge: grow back from where it is.
-        let continuing = window?.isVisible == true && left == self.left && frame == screen
+        let continuing = window?.isVisible == true && edge == self.edge && frame == screen
         screen = frame
-        self.left = left
+        self.edge = edge
         let window = self.window ?? makeWindow()
         self.window = window
-        let rect = NSRect(x: left ? frame.minX : frame.maxX - Self.strip, y: frame.minY, width: Self.strip, height: frame.height)
+        let strip = Self.strip
+        let rect: NSRect
+        switch edge {
+        case .left: rect = NSRect(x: frame.minX, y: frame.minY, width: strip, height: frame.height)
+        case .right: rect = NSRect(x: frame.maxX - strip, y: frame.minY, width: strip, height: frame.height)
+        case .bottom: rect = NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: strip)
+        case .top: rect = NSRect(x: frame.minX, y: frame.maxY - strip, width: frame.width, height: strip)
+        }
         if window.frame != rect { window.setFrame(rect, display: false) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        shape.frame = CGRect(origin: .zero, size: rect.size)
+        for layer in [halo, glow, shape] { layer.frame = CGRect(origin: .zero, size: rect.size) }
         CATransaction.commit()
         if !continuing {
             grow = LiquidSpring(stiffness: 260, damping: 17)
@@ -163,16 +312,27 @@ final class EdgeDroplet {
         let moved = position - previous
         if abs(moved) > 0.05 { direction = moved > 0 ? 1 : -1 }
         let speed = abs(moved) / CGFloat(dt)
-        let wanted = min(1.6, speed / 700)
+        let wanted = active ? min(1.6, speed / 700) : 0
         // Draws out quickly, gathers back a little slower.
         stretch += (wanted - stretch) * CGFloat(1 - exp(-dt / (wanted > stretch ? 0.05 : 0.16)))
         grow.step(dt)
         draw()
-        if !active && grow.isSettled && grow.value < 0.01 {
+        if !active && grow.target == 0 && grow.isSettled && grow.value < 0.01 {
             window?.orderOut(nil)
             return false
         }
         return true
+    }
+
+    /// Edge space (x = depth from the edge, y = along it) to the window's layer space.
+    private var toWindow: CGAffineTransform {
+        let strip = Self.strip
+        switch edge {
+        case .left: return .identity
+        case .right: return CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: strip, ty: 0)
+        case .bottom: return CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+        case .top: return CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: strip)
+        }
     }
 
     private func draw() {
@@ -180,16 +340,28 @@ final class EdgeDroplet {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard g > 0.01 else { shape.path = nil; return }
-        let path = Self.notch(center: position - screen.minY, radius: Self.radius * g,
-                              reach: Self.reach * g * (1 - 0.2 * stretch), fillet: Self.fillet * g,
-                              lead: 1 - 0.12 * stretch, trail: 1 + stretch, direction: direction)
-        if left {
-            shape.path = path
-        } else {
-            var mirror = CGAffineTransform(translationX: Self.strip, y: 0).scaledBy(x: -1, y: 1)
-            shape.path = path.copy(using: &mirror)
+        guard g > 0.01 else {
+            shape.path = nil
+            NudgeGlow.apply(rim: glow, halo: halo, path: nil, strength: 0, at: 0)
+            icon.opacity = 0
+            return
         }
+        let local = Self.notch(center: position, radius: Self.radius * g,
+                               reach: Self.reach * g * (1 - 0.2 * stretch), fillet: Self.fillet * g,
+                               lead: 1 - 0.12 * stretch, trail: 1 + stretch, direction: direction)
+        var place = toWindow
+        let path = local.copy(using: &place)
+        shape.path = path
+        let length = edge.isVertical ? screen.height : screen.width
+        NudgeGlow.apply(rim: glow, halo: halo, path: path, strength: min(1, g), at: length > 0 ? Double(position / length) : 0.5)
+
+        // The icon surfaces in the drop's round end once it is nearly full, and sinks first.
+        let visible = showsIcon ? min(1, max(0, (g - 0.85) / 0.35)) : 0
+        let size: CGFloat = 16
+        icon.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        icon.position = CGPoint(x: Self.reach * g - Self.radius * g, y: position).applying(place)
+        icon.opacity = Float(visible)
+        icon.transform = CATransform3DMakeScale(0.6 + 0.4 * visible, 0.6 + 0.4 * visible, 1)
     }
 
     /// The drop's outline, flush with the edge at x = 0 and reaching in along +x.
@@ -222,8 +394,12 @@ final class EdgeDroplet {
 
     private func makeWindow() -> OverlayWindow {
         let window = OverlayWindow(contentRect: NSRect(x: 0, y: 0, width: Self.strip, height: 100))
-        shape.fillColor = NSColor.black.cgColor
-        window.contentView?.layer?.addSublayer(shape)
+        for layer in [halo, glow, shape] {
+            layer.fillColor = NSColor.black.cgColor
+            window.contentView?.layer?.addSublayer(layer)
+        }
+        icon.contentsGravity = .resizeAspect
+        window.contentView?.layer?.addSublayer(icon)
         return window
     }
 }
@@ -235,11 +411,13 @@ final class EdgeDroplet {
 /// surfacing in it, then drains back into the corner.
 final class CornerSwell {
     static let shared = CornerSwell()
-    private static let size: CGFloat = 140
+    private static let size: CGFloat = 180
     /// How far along the diagonal the swell's edge reaches when fully grown.
-    private static let bulge: CGFloat = 40
+    private static let bulge: CGFloat = 46
 
     private var window: OverlayWindow?
+    private let halo = CAShapeLayer()
+    private let glow = CAShapeLayer()
     private let shape = CAShapeLayer()
     private let icon = CALayer()
     private lazy var ticker = FrameTicker { [weak self] dt in self?.tick(dt) ?? false }
@@ -316,7 +494,12 @@ final class CornerSwell {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard m > 0.5 else { shape.path = nil; icon.opacity = 0; return }
+        guard m > 0.5 else {
+            shape.path = nil
+            NudgeGlow.apply(rim: glow, halo: halo, path: nil, strength: 0, at: 0)
+            icon.opacity = 0
+            return
+        }
         // In corner space: the corner at the origin, both edges along the axes.
         let length = m * 2.5, handle = m * 0.6
         let tip = CGPoint(x: m, y: m)
@@ -329,7 +512,9 @@ final class CornerSwell {
         path.addLine(to: CGPoint(x: -2, y: length))
         path.closeSubpath()
         var place = toScreen
-        shape.path = path.copy(using: &place)
+        let placed = path.copy(using: &place)
+        shape.path = placed
+        NudgeGlow.apply(rim: glow, halo: halo, path: placed, strength: s, at: corner.isLeft ? 0.2 : 0.8)
 
         // The icon surfaces once the swell is nearly full, and sinks first.
         let iconSize: CGFloat = 16
@@ -351,10 +536,12 @@ final class CornerSwell {
 
     private func makeWindow() -> OverlayWindow {
         let window = OverlayWindow(contentRect: NSRect(x: 0, y: 0, width: Self.size, height: Self.size))
-        shape.frame = CGRect(x: 0, y: 0, width: Self.size, height: Self.size)
-        shape.fillColor = NSColor.black.cgColor
+        for layer in [halo, glow, shape] {
+            layer.frame = CGRect(x: 0, y: 0, width: Self.size, height: Self.size)
+            layer.fillColor = NSColor.black.cgColor
+            window.contentView?.layer?.addSublayer(layer)
+        }
         icon.contentsGravity = .resizeAspect
-        window.contentView?.layer?.addSublayer(shape)
         window.contentView?.layer?.addSublayer(icon)
         return window
     }

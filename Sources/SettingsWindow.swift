@@ -31,7 +31,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         HotKeyRecorder.stopAll()
-        DispatchQueue.main.async { self.updateDockIcon() }
+        // A closed window keeps its view graph, which would go on following every
+        // setting and app switch; the next open builds a fresh one.
+        DispatchQueue.main.async {
+            self.window?.contentViewController = nil
+            self.window = nil
+            self.updateDockIcon()
+        }
     }
 
     private func makeWindow() -> NSWindow {
@@ -434,6 +440,7 @@ private struct EdgesPage: View {
     @ObservedObject var popover = PopoverModel.shared
     @State private var selected: TapRegion = .left
     @State private var advanced = false
+    @State private var practising = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -444,10 +451,18 @@ private struct EdgesPage: View {
                 ToggleRow("Edge and corner taps", subtitle: "Double-tap or tap and hold on an edge or a corner.",
                           Binding(get: { popover.cornersEnabled }, set: { popover.cornersEnabled = $0 }))
             }
-            TrackpadDiagram(layout: settings.layout, selected: $selected)
+            TrackpadDiagram(layout: settings.layout, selected: $selected,
+                            slidesOn: popover.slidesEnabled, tapsOn: popover.cornersEnabled)
+                .overlay(LiveFingers())
                 .frame(width: 440, height: 270)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 20)
+            HStack(spacing: 12) {
+                LiveActivityLine().frame(maxWidth: 360)
+                Button { practising = true } label: { Label("Try your gestures…", systemImage: "hand.tap") }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 10)
             HStack(spacing: 10) {
                 Text("Slide with").foregroundColor(.secondary)
                 Picker("", selection: $settings.layout.fingers) {
@@ -460,7 +475,7 @@ private struct EdgesPage: View {
             .padding(.top, 12)
             zoneCard.padding(.top, 18)
             if selected == .left || selected == .right {
-                Footnote("Hold ⌥ or use \(settings.layout.fingers == 1 ? "two fingers" : "one finger") for a second action, under Advanced.")
+                Footnote("Second actions are Off until you pick one. Check them with Try your gestures.")
             } else if !selected.isCorner {
                 Footnote("Slide left or right along this edge.")
             } else {
@@ -469,6 +484,17 @@ private struct EdgesPage: View {
             AdvancedButton { advanced = true }
         }
         .sheet(isPresented: $advanced) { EdgesAdvanced(done: { advanced = false }) }
+        .sheet(isPresented: $practising) { PracticeSheet(done: { practising = false }) }
+    }
+
+    /// Off switches dim what they govern; picking something turns them back on.
+    private func offNote(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pause.circle")
+            Text(text)
+        }
+        .font(.system(size: 11)).foregroundColor(.secondary)
+        .padding(.horizontal, 14).padding(.bottom, 8)
     }
 
     private var zoneCard: some View {
@@ -492,13 +518,32 @@ private struct EdgesPage: View {
                               Binding(get: { slot == .top ? settings.layout.topEnabled : settings.layout.bottomEnabled },
                                       set: { if slot == .top { settings.layout.topEnabled = $0 } else { settings.layout.bottomEnabled = $0 } }))
                 } else {
-                    Row("Slide") { KindPicker(selection: slideBinding(slot)) }
+                    Group {
+                        Row("Slide") { KindPicker(selection: slideBinding(slot)) }
+                        if slot == .left || slot == .right {
+                            let left = slot == .left
+                            RowDivider()
+                            Row("Slide with ⌥ held", subtitle: "Hold Option, then slide.") {
+                                KindPicker(selection: slideBinding(left ? .leftOption : .rightOption))
+                            }
+                            RowDivider()
+                            Row("Slide with \(otherFingers)", subtitle: "Slide with \(otherFingers) instead of \(mainFingers).") {
+                                KindPicker(selection: slideBinding(left ? .leftAlternate : .rightAlternate))
+                            }
+                        }
+                    }
+                    .opacity(popover.slidesEnabled ? 1 : 0.45)
+                    if !popover.slidesEnabled { offNote("Edge slides are off. Choosing a slide turns them on.") }
                 }
             }
             RowDivider()
-            Row("Double-tap") { ActionPicker(selection: tapBinding(.doubleTap)) }
-            RowDivider()
-            Row("Tap and hold", subtitle: "Tap, then touch again and hold.") { ActionPicker(selection: tapBinding(.tapHold)) }
+            Group {
+                Row("Double-tap") { ActionPicker(selection: tapBinding(.doubleTap)) }
+                RowDivider()
+                Row("Tap and hold", subtitle: "Tap, then touch again and hold.") { ActionPicker(selection: tapBinding(.tapHold)) }
+            }
+            .opacity(popover.cornersEnabled ? 1 : 0.45)
+            if !popover.cornersEnabled { offNote("Edge and corner taps are off. Choosing an action turns them on.") }
             if let width = widthBinding {
                 RowDivider()
                 Row(selected == .left || selected == .right ? "Width" : "Height") {
@@ -509,6 +554,9 @@ private struct EdgesPage: View {
             }
         }
     }
+
+    private var mainFingers: String { settings.layout.fingers == 1 ? "1 finger" : "2 fingers" }
+    private var otherFingers: String { settings.layout.fingers == 1 ? "2 fingers" : "1 finger" }
 
     private var zoneHint: String {
         switch selected {
@@ -552,6 +600,8 @@ private struct EdgesPage: View {
 private struct TrackpadDiagram: View {
     let layout: EdgeLayout
     @Binding var selected: TapRegion
+    var slidesOn = true
+    var tapsOn = true
 
     var body: some View {
         GeometryReader { geo in
@@ -602,6 +652,8 @@ private struct TrackpadDiagram: View {
             .background(Capsule().fill(isSelected ? Color.accentColor : Color.primary.opacity(0.1)))
             .fixedSize()
         }
+        .saturation(slidesOn ? 1 : 0)
+        .opacity(slidesOn ? 1 : 0.45)
         .frame(width: width, height: height)
         .contentShape(Rectangle())
         .onTapGesture { selected = region }
@@ -625,9 +677,129 @@ private struct TrackpadDiagram: View {
             .frame(width: size, height: size)
             .background(Circle().fill(isSelected ? Color.accentColor : Color.primary.opacity(action == nil ? 0.06 : 0.14)))
             .overlay(Circle().strokeBorder(Color.primary.opacity(0.12)))
+            .saturation(tapsOn ? 1 : 0)
+            .opacity(tapsOn ? 1 : 0.45)
             .contentShape(Circle())
             .onTapGesture { selected = region }
             .help(region.title)
+    }
+}
+
+/// Each gesture the setup has, with how to do it, and a tick once it worked.
+private struct PracticeSheet: View {
+    @ObservedObject var settings = AppSettings.shared
+    @ObservedObject var popover = PopoverModel.shared
+    @StateObject private var session = PracticeSession()
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Try your gestures").font(.system(size: 15, weight: .semibold))
+                Text("Do each one on your trackpad. Actions and tab, zoom or undo steps don't run while this is open; brightness and volume do change.")
+                    .foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    TrackpadDiagram(layout: settings.layout, selected: .constant(highlight),
+                                    slidesOn: popover.slidesEnabled, tapsOn: popover.cornersEnabled)
+                        .overlay(LiveFingers())
+                        .allowsHitTesting(false)
+                        .frame(width: 330, height: 204)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+                    LiveActivityLine(idle: "Touch the trackpad: your fingers show up above.").padding(.top, 8)
+                    if session.items.isEmpty {
+                        Footnote("Nothing is set up yet. Give an edge a slide or a corner an action first.").padding(.top, 16)
+                    } else {
+                        progress.padding(.top, 16)
+                        Card {
+                            ForEach(Array(session.items.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 { RowDivider() }
+                                row(item)
+                            }
+                        }
+                        .padding(.top, 10)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 16)
+            }
+            Divider()
+            HStack {
+                Button("Start over") { session.reset() }.disabled(session.done.isEmpty)
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
+            .padding(16)
+        }
+        .frame(width: 620, height: 700)
+        .font(.system(size: 13))
+        .onAppear { session.start() }
+        .onDisappear { session.stop() }
+        // Published before the change lands: read the new setup on the next turn.
+        .onReceive(settings.objectWillChange) { _ in DispatchQueue.main.async { session.reload() } }
+        .onReceive(popover.objectWillChange) { _ in DispatchQueue.main.async { session.reload() } }
+    }
+
+    private var tested: Int { session.items.filter { session.done.contains($0.id) }.count }
+
+    /// The first gesture not done yet, lit up on the diagram.
+    private var highlight: TapRegion {
+        guard let next = session.items.first(where: { !session.done.contains($0.id) }) else { return .left }
+        switch next.goal {
+        case .slide(let slot): return slot.region
+        case .tap(let region, _): return region
+        }
+    }
+
+    private var progress: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if tested == session.items.count {
+                    Label("All tested successfully. You're ready.", systemImage: "checkmark.seal.fill")
+                        .foregroundColor(.green).font(.system(size: 13, weight: .semibold))
+                } else {
+                    Text("\(tested) of \(session.items.count) tested").font(.system(size: 13, weight: .semibold))
+                }
+                Spacer()
+            }
+            ProgressView(value: Double(tested), total: Double(max(1, session.items.count))).tint(tested == session.items.count ? .green : .accentColor)
+        }
+    }
+
+    private func isOn(_ goal: PracticeGoal) -> Bool {
+        if case .slide = goal { return popover.slidesEnabled }
+        return popover.cornersEnabled
+    }
+
+    private func row(_ item: PracticeSession.Item) -> some View {
+        let passed = session.done.contains(item.id)
+        let layout = settings.layout
+        return HStack(alignment: .center, spacing: 14) {
+            GestureGlyph(goal: item.goal, fingers: layout.fingers, done: passed)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.goal.title(layout)).font(.system(size: 13, weight: .semibold))
+                Text(item.goal.how(layout)).font(.system(size: 11.5)).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if passed {
+                Label("Tested", systemImage: "checkmark.circle.fill").foregroundColor(.green)
+                    .font(.system(size: 12, weight: .semibold))
+                    .transition(.scale.combined(with: .opacity))
+            } else if !isOn(item.goal) {
+                Button("Turn on") {
+                    if case .slide = item.goal { popover.slidesEnabled = true } else { popover.cornersEnabled = true }
+                }
+            } else {
+                Text("Waiting").font(.system(size: 12)).foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(session.justDone == item.id ? Color.green.opacity(0.08) : Color.clear)
+        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: passed)
     }
 }
 
@@ -749,6 +921,7 @@ private struct FeelPage: View {
     @State private var advanced = false
     @State private var ambient = AmbientLight.shared.isRunning
     @State private var colour = LightColour.current
+    @State private var glow = NudgeGlow.colour
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -778,11 +951,31 @@ private struct FeelPage: View {
                     .labelsHidden().fixedSize()
                 }
                 RowDivider()
-                ToggleRow("Edge drop", subtitle: "A drop follows your finger along the screen's edge.",
+                ToggleRow("Edge drop", subtitle: "A drop follows your finger along the screen's edge and answers edge taps: a bead, a bounce for a double-tap, a slow swell for tap and hold.",
                           Binding(get: { popover.edgeDroplet }, set: { popover.edgeDroplet = $0 }))
                 RowDivider()
                 ToggleRow("Corner swell", subtitle: "The screen corner swells when you tap a trackpad corner.",
                           Binding(get: { popover.cornerGlow }, set: { popover.cornerGlow = $0 }))
+                RowDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Glow")
+                    Text("A soft light around the edge drop and the corner swell.").font(.system(size: 11)).foregroundColor(.secondary)
+                    HStack(spacing: 9) {
+                        Button { NudgeGlow.colour = nil; glow = nil } label: {
+                            Image(systemName: "circle.slash").font(.system(size: 14))
+                                .frame(width: 20, height: 20).padding(2)
+                                .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 2).opacity(glow == nil ? 1 : 0))
+                        }
+                        .buttonStyle(.plain).help("No glow")
+                        ForEach(LightColour.allCases, id: \.self) { option in
+                            Swatch(colour: option, selected: glow == option) {
+                                NudgeGlow.colour = option
+                                glow = option
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 RowDivider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Light colour")

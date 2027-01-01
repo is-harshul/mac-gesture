@@ -566,6 +566,8 @@ func handleTouchFrame(contacts: [TouchContact]?, timestamp: Double) {
         if let why = out.cancelled { print("⚠️ Gesture cancelled: \(why)") }
     }
 
+    if GestureMonitor.shared.isWatching { GestureMonitor.shared.feed(out.fingers, at: now) }
+
     let edges = EdgeController.shared
     if edges.isActive {
         let fingers = out.cancelled == nil ? out.fingers : nil
@@ -1043,6 +1045,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            PopoverModel.shared.willShow()
             PopoverModel.shared.refresh()
             popover.contentSize = popoverHost.view.fittingSize
             if let button = statusItem.button {
@@ -1067,6 +1070,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        PopoverModel.shared.didClose()
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         outsideClickMonitor = nil
     }
