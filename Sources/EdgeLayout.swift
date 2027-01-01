@@ -125,6 +125,72 @@ struct EdgeLayout: Codable, Equatable {
     }
 }
 
+// MARK: - Master switches
+
+/// Which master switches a change should turn on. Giving a slot something to do
+/// is asking to use it, so an edge or corner assigned while its switch is off
+/// turns the switch back on. Clearing a slot never turns anything off.
+struct SwitchRequest: Equatable {
+    var slides = false
+    var taps = false
+
+    static func between(_ old: EdgeLayout, _ new: EdgeLayout) -> SwitchRequest {
+        var request = between(slides: old.slides, new.slides, taps: old.taps, new.taps)
+        // Switching the top or bottom strip on, with a slide already on it.
+        if !old.topEnabled && new.topEnabled && new.slide(.top) != kSlideOff { request.slides = true }
+        if !old.bottomEnabled && new.bottomEnabled && new.slide(.bottom) != kSlideOff { request.slides = true }
+        return request
+    }
+
+    static func between(_ old: LayoutProfile, _ new: LayoutProfile) -> SwitchRequest {
+        between(slides: old.slides, new.slides, taps: old.taps, new.taps)
+    }
+
+    private static func between(slides oldSlides: [String: String], _ newSlides: [String: String],
+                                taps oldTaps: [String: String], _ newTaps: [String: String]) -> SwitchRequest {
+        SwitchRequest(slides: gained(oldSlides, newSlides, empty: kSlideOff),
+                      taps: gained(oldTaps, newTaps, empty: kTapNone))
+    }
+
+    private static func gained(_ old: [String: String], _ new: [String: String], empty: String) -> Bool {
+        new.contains { key, value in value != empty && old[key] != value }
+    }
+}
+
+// MARK: - Practice
+
+/// One gesture to try in the practice sheet.
+enum PracticeGoal: Hashable {
+    case slide(SlideSlot)
+    case tap(TapRegion, TapGesture)
+}
+
+extension EdgeLayout {
+    /// Every gesture this layout sets up, in the order worth learning them:
+    /// the main edges, their second layers, then taps. A top or bottom strip
+    /// that is switched off has nothing to try.
+    func practiceGoals() -> [PracticeGoal] {
+        var goals: [PracticeGoal] = []
+        let slots: [SlideSlot] = [.left, .right, .top, .bottom, .leftOption, .rightOption, .leftAlternate, .rightAlternate]
+        for slot in slots where slide(slot) != kSlideOff {
+            if slot == .top && !topEnabled { continue }
+            if slot == .bottom && !bottomEnabled { continue }
+            goals.append(.slide(slot))
+        }
+        for region in TapRegion.allCases {
+            if region == .top && !topEnabled { continue }
+            if region == .bottom && !bottomEnabled { continue }
+            for gesture in TapGesture.allCases where tap(region, gesture) != kTapNone {
+                goals.append(.tap(region, gesture))
+            }
+        }
+        return goals
+    }
+}
+
+/// A slide counts as practised once it travels this far (trackpad heights) and ends with a lift.
+let kPracticeSlideTravel = 0.05
+
 // MARK: - Profiles
 
 /// Only the slots a profile changes; everything else keeps the everyday setup.

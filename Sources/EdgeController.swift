@@ -84,6 +84,8 @@ final class EdgeController {
     private var tapConfiguration = TapConfiguration()
     private var lastFrameTime = 0.0
     private var lastContactCount = 0
+    /// Where the fingers were last, in trackpad coordinates: places an edge tap's drop.
+    private var lastTouch = (x: 0.5, y: 0.5)
 
     // The slide in progress.
     private var control: LevelControl?
@@ -102,6 +104,11 @@ final class EdgeController {
     /// triggered the drain cancels the slide anyway.
     private var drainingForClick = false
     private var sliding: Bool { control != nil || discrete != nil }
+    // For the settings window's live view and practice.
+    private var slideSlot: SlideSlot?
+    private var slideKind: EdgeControlKind = .off
+    private var slideTravel = 0.0
+    private var monitor: GestureMonitor? { GestureMonitor.shared.isWatching ? GestureMonitor.shared : nil }
 
     // Pointer hold: where the pointer was when the finger landed, before the slide could move it.
     private var captureCursor: CGPoint?
@@ -226,6 +233,10 @@ final class EdgeController {
         defer { updateWatchdog() }
         lastFrameTime = timestamp
         lastContactCount = contacts.count
+        if !contacts.isEmpty {
+            let count = Double(contacts.count)
+            lastTouch = (contacts.reduce(0) { $0 + $1.x } / count, contacts.reduce(0) { $0 + $1.y } / count)
+        }
 
         handleTaps(contacts, at: timestamp)
 
@@ -240,7 +251,10 @@ final class EdgeController {
         if capturing && contacts.count >= 2 { installScrollTap() }
 
         if contacts.isEmpty || decision.phase == .rejected || decision.ended {
-            if debugMode, decision.justRejected, decision.region != .none { print("↕️ Slide rejected: \(decision.reason)") }
+            if decision.justRejected, decision.region != .none {
+                if debugMode { print("↕️ Slide rejected: \(decision.reason)") }
+                monitor?.report(.rejected(decision.reason))
+            }
             endSlide(cancelled: decision.phase == .rejected)
             return
         }
@@ -251,8 +265,8 @@ final class EdgeController {
             apply(decision)
         }
         // The bezel pulls in as a drop on the matching screen edge and follows the finger.
-        if sliding, decision.region.isSide {
-            EdgeDroplet.shared.update(left: decision.region == .left, along: decision.y)
+        if sliding, let edge = ScreenEdge(decision.region) {
+            EdgeDroplet.shared.update(edge: edge, along: edge.isVertical ? decision.y : decision.x)
         }
     }
 
@@ -290,6 +304,10 @@ final class EdgeController {
         let settings = AppSettings.shared
         let now = ProcessInfo.processInfo.systemUptime
         feel = settings.feel
+        slideSlot = slot
+        slideKind = kind
+        slideTravel = 0
+        monitor?.report(.slideBegan(slot, kind))
         if kind.isDiscrete {
             discrete = kind
             steps.reset()
@@ -320,12 +338,14 @@ final class EdgeController {
 
     private func apply(_ decision: GestureDecision) {
         let settings = AppSettings.shared
+        slideTravel += abs(decision.delta)
         if let kind = discrete {
             let direction = settings.reverseDirection ? -1.0 : 1.0
             let travel = decision.delta * direction * max(0.1, settings.sensitivity) * feel.accelerationScale(speed: decision.speed)
             let count = steps.add(travel, stepSize: kDiscreteStepTravel)
             guard count != 0 else { return }
             HapticOutput.play(hapticStyle)
+            if monitor?.practicing == true { return }
             // A flick never fires a burst: at most three steps a frame.
             DispatchQueue.main.async { for _ in 0..<min(3, abs(count)) { kind.step(forward: count > 0) } }
             return
@@ -368,6 +388,10 @@ final class EdgeController {
     /// The only way a slide ends. Safe to call when no slide is in progress.
     private func endSlide(cancelled: Bool) {
         let wasSliding = sliding
+        if let slot = slideSlot {
+            slideSlot = nil
+            monitor?.report(.slideEnded(slot, slideKind, travel: slideTravel, cancelled: cancelled))
+        }
         EdgeDroplet.shared.end()
         if control != nil {
             detents.end()
@@ -468,13 +492,36 @@ final class EdgeController {
                TapGesture.allCases.contains(where: { tapAction(pending.region, $0) != nil }) {
                 DispatchQueue.main.async { CornerFeedback.shared.ping(corner) }
             }
+            if let pending = taps.pendingTap, pending.end != pendingBefore,
+               let edge = ScreenEdge(pending.region),
+               TapGesture.allCases.contains(where: { tapAction(pending.region, $0) != nil }) {
+                let along = edge.isVertical ? lastTouch.y : lastTouch.x
+                DispatchQueue.main.async { EdgeDroplet.shared.ping(edge: edge, along: along) }
+            }
+            if let pending = taps.pendingTap, pending.end != pendingBefore, let monitor {
+                let region = pending.region
+                DispatchQueue.main.async { monitor.report(.firstTap(region)) }
+            }
             return
         }
         guard let action = tapAction(event.region, event.gesture) else { return }
         HapticOutput.play(hapticStyle)
         if debugMode { print("◰ \(event.region.rawValue) \(event.gesture.rawValue) → \(action.displayName)") }
         // Never inside the input tap: actions post events and pause between them.
+        let monitor = self.monitor
+        let edge = ScreenEdge(event.region)
+        let along = edge.map { $0.isVertical ? lastTouch.y : lastTouch.x } ?? 0.5
         DispatchQueue.main.async {
+            if let edge {
+                EdgeDroplet.shared.fire(edge: edge, along: along, gesture: event.gesture, symbolName: action.symbolName)
+            }
+            monitor?.report(.tap(event.region, event.gesture, action))
+            if monitor?.practicing == true {
+                if let corner = Corner(rawValue: event.region.rawValue), CornerFeedback.shared.glows {
+                    CornerSwell.shared.fire(corner, symbolName: action.symbolName)
+                }
+                return
+            }
             if let corner = Corner(rawValue: event.region.rawValue) {
                 CornerFeedback.shared.fire(corner, action: action)
             } else if CornerFeedback.shared.enabled {
@@ -488,8 +535,10 @@ final class EdgeController {
 
     private func installEventTap() -> Bool {
         guard eventTap == nil else { return true }
-        // No scrolling and no pointer movement: those stay entirely with macOS.
-        let types: [CGEventType] = [.keyDown, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
+        // No scrolling, no pointer movement and no typing: those stay entirely with
+        // macOS. Every event this tap sees waits for the main thread, so keystrokes
+        // come from the passive key monitor instead (AppDelegate.installKeyMonitor).
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: mask,
@@ -624,9 +673,6 @@ final class EdgeController {
         let now = ProcessInfo.processInfo.systemUptime
         let button = event.getIntegerValueField(.mouseEventButtonNumber)
         switch type {
-        case .keyDown:
-            keyDown(at: now)
-            return pass
         case .leftMouseUp, .rightMouseUp:
             return claimedButtons.remove(button) != nil ? nil : pass
         case .leftMouseDown, .rightMouseDown:

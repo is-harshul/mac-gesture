@@ -57,10 +57,23 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
     // Edges & corners
-    @Published var layout: EdgeLayout { didSet { save(layout, "edgeLayout"); edgesChanged() } }
-    @Published var appProfiles: [AppProfile] { didSet { save(appProfiles, "appProfiles"); edgesChanged() } }
+    @Published var layout: EdgeLayout {
+        didSet { save(layout, "edgeLayout"); turnOn(.between(oldValue, layout)); edgesChanged() }
+    }
+    @Published var appProfiles: [AppProfile] {
+        didSet {
+            save(appProfiles, "appProfiles")
+            for app in appProfiles {
+                let before = oldValue.first { $0.bundleID == app.bundleID }?.profile ?? LayoutProfile()
+                turnOn(.between(before, app.profile))
+            }
+            edgesChanged()
+        }
+    }
     @Published var dockedEnabled: Bool { didSet { save(dockedEnabled, "dockedEnabled"); edgesChanged() } }
-    @Published var dockedProfile: LayoutProfile { didSet { save(dockedProfile, "dockedProfile"); edgesChanged() } }
+    @Published var dockedProfile: LayoutProfile {
+        didSet { save(dockedProfile, "dockedProfile"); turnOn(.between(oldValue, dockedProfile)); edgesChanged() }
+    }
     @Published var pausedApps: [AppRef] { didSet { save(pausedApps, "pausedApps"); AppContext.shared.refresh() } }
 
     // Feel
@@ -146,6 +159,13 @@ final class AppSettings: ObservableObject {
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
         if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: "settings.\(key)") }
+    }
+
+    /// Assigning an edge or a corner switches its feature back on.
+    private func turnOn(_ request: SwitchRequest) {
+        let model = PopoverModel.shared
+        if request.slides && !model.slidesEnabled { model.slidesEnabled = true }
+        if request.taps && !model.cornersEnabled { model.cornersEnabled = true }
     }
 
     private func edgesChanged() {

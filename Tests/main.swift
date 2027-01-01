@@ -946,6 +946,78 @@ func testDetentSpacingTenPercent() {
     expect(d.update(value: 0.598, bounds: 0...1, at: 0.20) == .step, "60% ticks")
 }
 
+func testSwitchRequestOnAssign() {
+    let base = EdgeLayout()
+    var next = base
+    next.setSlide(.top, "volume")
+    expect(SwitchRequest.between(base, next) == SwitchRequest(slides: true, taps: false), "a new slide asks for slides")
+    next = base
+    next.setTap(.topLeftCorner, .doubleTap, "mission_control")
+    expect(SwitchRequest.between(base, next) == SwitchRequest(slides: false, taps: true), "a new tap asks for taps")
+    next = base
+    next.setSlide(.left, kSlideOff)
+    next.setTap(.left, .doubleTap, kTapNone)
+    expect(SwitchRequest.between(base, next) == SwitchRequest(), "clearing asks for nothing")
+    next = base
+    next.leftWidth = 0.3
+    next.fingers = 2
+    expect(SwitchRequest.between(base, next) == SwitchRequest(), "geometry asks for nothing")
+}
+
+func testSwitchRequestOnStripAndProfile() {
+    var base = EdgeLayout()
+    base.setSlide(.bottom, "zoom")
+    var next = base
+    next.bottomEnabled = true
+    expect(SwitchRequest.between(base, next).slides, "turning on a strip with a slide on it")
+    var empty = EdgeLayout()
+    empty.slides = [:]
+    var strip = empty
+    strip.topEnabled = true
+    expect(!SwitchRequest.between(empty, strip).slides, "an empty strip asks for nothing")
+    let profile = LayoutProfile()
+    var changed = profile
+    changed.taps[tapSlotKey(.right, .tapHold)] = "mute"
+    expect(SwitchRequest.between(profile, changed).taps, "profile tap")
+    changed = profile
+    changed.slides[SlideSlot.left.rawValue] = kSlideOff
+    expect(SwitchRequest.between(profile, changed) == SwitchRequest(), "profile override to off")
+}
+
+func testPracticeGoals() {
+    var layout = EdgeLayout()
+    layout.setSlide(.top, "zoom")             // strip off: nothing to try
+    layout.setSlide(.leftAlternate, "tabs")
+    layout.setTap(.topLeftCorner, .doubleTap, "mission_control")
+    layout.setTap(.bottom, .tapHold, "mute")  // strip off
+    expect(layout.practiceGoals() == [.slide(.left), .slide(.right), .slide(.leftAlternate), .tap(.topLeftCorner, .doubleTap)], "goals")
+    layout.topEnabled = true
+    expect(layout.practiceGoals().contains(.slide(.top)), "top once its strip is on")
+}
+
+func testSecondActionsEndToEnd() {
+    var layout = EdgeLayout()
+    layout.fingers = 2
+    layout.setSlide(.leftAlternate, "tabs")
+    layout.setSlide(.rightOption, "zoom")
+    let taps = layout.tapConfiguration(enabled: true, typingCooldown: 0.45)
+    let c = layout.gestureConfiguration(enabled: true, typingCooldown: 0.45, taps: taps)
+    // One finger on the left, where two is the main count: the finger layer.
+    var r = EdgeGestureRecognizer()
+    var d = GestureDecision()
+    for i in 0...30 {
+        d = r.process(contacts: [t(1, 0.08, 0.30 + 0.006 * Double(i))], timestamp: 1 + Double(i) * 0.01, configuration: c)
+    }
+    expect(d.phase == .accepted && d.fingers == 1, "one-finger layer accepted: \(d.reason)")
+    expect(layout.slot(for: d.region, fingers: d.fingers, option: false) == .leftAlternate, "routes to the finger layer")
+    // Two fingers on the right with ⌥ held: the ⌥ layer.
+    r = EdgeGestureRecognizer()
+    d = slide(&r, c, x: 0.88, twoFingers: true)
+    expect(d.phase == .accepted && d.region == .right && d.fingers == 2, "two fingers on the right: \(d.reason)")
+    expect(layout.slot(for: d.region, fingers: d.fingers, option: true) == .rightOption, "routes to the ⌥ layer")
+    expect(layout.slot(for: d.region, fingers: d.fingers, option: false) == .right, "plain stays main")
+}
+
 // MARK: - Run
 
 test("testParseKeepsOnlyTouchingStates", testParseKeepsOnlyTouchingStates)
@@ -1045,6 +1117,10 @@ test("testStepAccumulator", testStepAccumulator)
 test("testLevelLimitsRange", testLevelLimitsRange)
 test("testLevelRestsOnNotch", testLevelRestsOnNotch)
 test("testDetentSpacingTenPercent", testDetentSpacingTenPercent)
+test("testSwitchRequestOnAssign", testSwitchRequestOnAssign)
+test("testSwitchRequestOnStripAndProfile", testSwitchRequestOnStripAndProfile)
+test("testPracticeGoals", testPracticeGoals)
+test("testSecondActionsEndToEnd", testSecondActionsEndToEnd)
 
 print("\(totalPassed) passed, \(totalFailed) failed")
 exit(totalFailed == 0 ? 0 : 1)

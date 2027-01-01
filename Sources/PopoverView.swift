@@ -27,6 +27,11 @@ final class PopoverModel: ObservableObject {
     @Published var volumeDevice = "Output"
     @Published var pausedUntil: Date?
     @Published var hasAccess = isAccessibilityGranted()
+    /// The popover's content exists only while it is on screen. A closed popover
+    /// keeps its window, and a live view graph there would keep doing work.
+    @Published private(set) var isShown = false
+    /// Cached: asking the system is an XPC round trip, too slow for a view body.
+    @Published private(set) var loginItem = isLoginItemEnabled()
 
     /// Called on every frame of a fold or unfold, so the popover can follow on macOS 12.
     var onResize: (() -> Void)?
@@ -91,6 +96,17 @@ final class PopoverModel: ObservableObject {
         let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.refreshLevels() }
         RunLoop.main.add(timer, forMode: .common)
         levelTimer = timer
+    }
+
+    /// Call before showing the popover, so its size is measured with content.
+    func willShow() {
+        loginItem = isLoginItemEnabled()
+        isShown = true
+    }
+
+    func didClose() {
+        isShown = false
+        disappeared()
     }
 
     func disappeared() {
@@ -332,8 +348,8 @@ final class PopoverModel: ObservableObject {
         set { ignoreWhileTyping = newValue; savePreferences(); changed() }
     }
     var openAtLogin: Bool {
-        get { isLoginItemEnabled() }
-        set { setLoginItem(newValue); changed() }
+        get { loginItem }
+        set { setLoginItem(newValue); loginItem = isLoginItemEnabled() }
     }
     var debugLogging: Bool {
         get { debugMode }
@@ -350,6 +366,14 @@ struct PopoverView: View {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     var body: some View {
+        if model.isShown {
+            content
+        } else {
+            Color.clear.frame(width: 320, height: 1)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
             if !model.hasAccess { accessBanner }
@@ -792,7 +816,12 @@ private struct Reveal<Content: View>: View {
             .background(GeometryReader { geo in
                 Color.clear.preference(key: RevealHeightKey.self, value: geo.size.height)
             })
-            .onPreferenceChange(RevealHeightKey.self) { height = $0 }
+            // Whole points only, and only real changes: a height that flips by a
+            // fraction between layout passes would otherwise never settle.
+            .onPreferenceChange(RevealHeightKey.self) { value in
+                let rounded = value.rounded(.up)
+                if abs(rounded - height) >= 1 { height = rounded }
+            }
             .opacity(min(1, driver.progress * 1.6))
             .frame(height: height * driver.progress, alignment: .top)
             .clipped()
