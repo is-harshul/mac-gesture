@@ -81,9 +81,9 @@ Open **Settings** from the popover (or launch MacGesture again) for the full set
 
 | Page | What's there |
 |---|---|
-| **Edges & corners** | Clickable trackpad map; slide with 1 or 2 fingers; per edge: slide (brightness, volume, switch tabs, zoom, undo/redo), double-tap, tap and hold, width. Advanced: presets, top and bottom edges, second actions with ⌥ or the other finger count |
+| **Edges & corners** | Clickable trackpad map; slide with 1 or 2 fingers; per edge: slide (brightness, volume, switch tabs, zoom, undo/redo), double-tap, tap and hold, width. Advanced: presets, top and bottom edges, second actions with ⌥ or the other finger count. The map shows your fingers live; **Try your gestures** walks through every gesture you've set up |
 | **Finger taps** | 3/4/5-finger tap actions, tap duration, movement, palm rejection |
-| **Feel** | Haptic strength, indicator, tap results, edge drop, corner swell, light colour, ambient light; fine control, speed curve, 50% notch, reverse. Advanced: sensitivity, hold pointer, 1/5/10% steps, indicator width, volume click |
+| **Feel** | Haptic strength, indicator, tap results, edge drop, corner swell, glow colour, light colour, ambient light; fine control, speed curve, 50% notch, reverse. Advanced: sensitivity, hold pointer, 1/5/10% steps, indicator width, volume click |
 | **Sound & display** | Lowest/highest volume and brightness, mute at zero, follow the pointer, extra dim. Advanced: limits per output device, favourite levels |
 | **Apps** | Per-app profiles that override only the slots you pick, a docked profile for external displays, paused apps |
 | **General** | Open at login, Dock icon, theme, menu bar level, scroll the icon for volume (⌥ brightness), clipboard history (in memory only), global shortcuts, update check |
@@ -285,6 +285,7 @@ mac-gesture/
 ├── Sources/LevelHUD.swift           # On-screen level indicator
 ├── Sources/CornerFeedback.swift     # Corner swell and action chip for corner taps
 ├── Sources/ScreenLights.swift       # Edge drop and corner swell
+├── Sources/Practice.swift           # Try your gestures: live fingers, gesture glyphs, checklist
 ├── Sources/EdgeMap.swift            # Floating map of edges, corners and taps
 ├── Sources/DeviceWatcher.swift      # Restarts touch detection when trackpads come and go
 ├── Sources/Haptics.swift            # Haptic output
@@ -303,6 +304,16 @@ mac-gesture/
 ```
 
 Plain Swift sources, no Xcode project, no dependencies.
+
+---
+
+## Try your gestures
+
+**Settings → Edges & corners → Try your gestures** lists every slide and tap you've set up, with a small animation of where and how to touch. Your fingers show up live on the trackpad map, each gesture is ticked off as **Tested** when you get it right, and a touch that didn't count says why (too far from the edge, a second finger, palm). Shortcuts and tap actions don't run while the sheet is open, so trying Lock Screen is safe. Edges and corners whose switch is off are dimmed; assigning one turns its switch back on.
+
+## Edge drop and glow
+
+The screen answers on the edge you touch, all four of them: a drop rides along while you slide, beads on the first tap, bounces out with the action's icon on a double-tap, and swells slowly while you tap and hold. Corners swell the same way. A soft glow surrounds the drop and the swell, white by default; pick another colour, or none, under **Feel → Glow**.
 
 ---
 
